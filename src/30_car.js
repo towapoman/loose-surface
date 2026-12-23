@@ -9,6 +9,19 @@ const CAR = {
   gears: [-13.5, 0, 14.6, 10.3, 7.75, 6.15, 5.1, 4.35], rearBias: 0.58,
   idle: 1100, redline: 7500, brakeF: 1750, brakeR: 1250, hand: 3600,
 };
+// Handling scale, one row per option in the menu. Rows 0 and 1 are the pure simulation.
+//   assist  self-steer into slides and spin damping      grip   tyre grip, on every surface
+//   yaw     how firmly the car follows the steering       road   how much it leans towards the bend ahead
+//   flat    how much cornering lean is taken out, so extra grip does not tip the car over
+//   brake   most braking added when far too fast          over   overspeed that is let through before that
+const HANDLING = [
+  { name: 'Raw', assist: 0, grip: 1, yaw: 0, road: 0, flat: 0, brake: 0, over: 1 },
+  { name: 'Sim', assist: 1, grip: 1, yaw: 0, road: 0, flat: 0, brake: 0, over: 1 },
+  { name: 'Firm', assist: 1, grip: 1.2, yaw: 0.55, road: 0.25, flat: 0.5, brake: 0.35, over: 1.12 },
+  { name: 'Balanced', assist: 1, grip: 1.3, yaw: 0.8, road: 0.4, flat: 0.68, brake: 0.6, over: 1.06 },
+  { name: 'Easy', assist: 1, grip: 1.36, yaw: 0.9, road: 0.5, flat: 0.74, brake: 0.8, over: 1.03 },
+  { name: 'Arcade', assist: 1, grip: 1.42, yaw: 1, road: 0.6, flat: 0.8, brake: 1, over: 1 },
+];
 const TORQUE = [[1000, 170], [2000, 260], [3000, 395], [4000, 440], [5000, 430], [6000, 385], [7000, 325], [7600, 270]];
 function engineTorque(rpm) { for (let i = 1; i < TORQUE.length; i++) if (rpm < TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return lerp(a[1], b[1], clamp((rpm - a[0]) / (b[0] - a[0]), 0, 1)); } return 230; }
 // Grip against normalised slip. Loose gravel peaks softly and keeps most of its grip when sliding,
@@ -20,7 +33,7 @@ class Car {
     this.stage = stage; this.obstacles = obstacles;
     this.p = [0, 0, 0]; this.v = [0, 0, 0]; this.q = [0, 0, 0, 1]; this.w = [0, 0, 0]; this.m = new Float64Array(9);
     this.wheels = [0, 1, 2, 3].map(i => ({ x: i % 2 ? -CAR.halfTrack : CAR.halfTrack, z: i < 2 ? CAR.zf : CAR.zr, front: i < 2, w: 0, spin: 0, len: CAR.travel, comp: 0, load: 0, slip: 0, sx: 0, sy: 0, onRoad: 1, ground: 0, steer: 0, cx: 0, cy: 0, cz: 0, loc: { i: -1 }, vx: 0 }));
-    this.loc = { i: -1 }; this.assist = 1; this.auto = true; this.events = []; this.controls = { steer: 0, throttle: 0, brake: 0, hand: 0, analog: false };
+    this.loc = { i: -1 }; this.level = 3; this.auto = true; this.events = []; this.controls = { steer: 0, throttle: 0, brake: 0, hand: 0, analog: false };
     this.reset(START_S);
   }
   reset(s, keepTime) {
@@ -29,7 +42,7 @@ class Car {
     this.p = [st.x[i], gy + 0.62, st.z[i]]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     const cy = Math.cos(h / 2), sy = Math.sin(h / 2), cp = Math.cos(-pitch / 2), sp = Math.sin(-pitch / 2);
     this.q = [cy * sp, sy * cp, -sy * sp, cy * cp];
-    this.gear = 2; this.rpm = CAR.idle; this.boost = 0; this.shiftT = 0; this.steer = 0; this.steerIn = 0; this.beta = 0; this.speed = 0; this.spd = 0; this.air = 0; this.thr = 0; this.brk = 0; this.slide = 0; this.load = 0;
+    this.gear = 2; this.rpm = CAR.idle; this.boost = 0; this.shiftT = 0; this.steer = 0; this.steerIn = 0; this.beta = 0; this.speed = 0; this.spd = 0; this.air = 0; this.thr = 0; this.brk = 0; this.slide = 0; this.load = 0; this.bendT = 0; this.bendV = 99;
     for (const w of this.wheels) { w.w = 0; w.len = CAR.travel * 0.6; w.comp = 0; w.loc.i = i; } this.loc.i = i; this.updateMatrix(); st.locate(this.p[0], this.p[2], i, this.loc);
   }
   updateMatrix() {
@@ -40,8 +53,23 @@ class Car {
   }
   addForce(fx, fy, fz, rx, ry, rz) { const F = this.F, T = this.T; F[0] += fx; F[1] += fy; F[2] += fz; T[0] += ry * fz - rz * fy; T[1] += rz * fx - rx * fz; T[2] += rx * fy - ry * fx; }
 
+  // Fastest sensible speed right now, given the bends ahead and the grip on offer.
+  bendSpeed(v, grip) {
+    const st = this.stage, s = this.loc.s, far = 12 + v * v / 11; let lim = 99;
+    for (let d = 0; d < far; d += 3) { const k = Math.abs(st.k[clamp(Math.round((s + d) / DS), 0, st.n - 1)]); if (k > 2e-3) lim = Math.min(lim, Math.sqrt(8.2 * grip / k + 2 * 6.2 * grip * Math.max(0, d - 3))); }
+    return lim;
+  }
+  // Turn rate the handling help aims for: what the player asks, eased towards what the road needs.
+  // Steering against the bend always wins, so the car never fights the player.
+  turnRate(h, vf, onRoad) {
+    const st = this.stage, m = this.m, L = this.loc, v = Math.max(vf, 4), most = Math.min(v / 8.5, 10.4 * h.grip / v), ask = this.steerIn * most; this.most = most;
+    const i = clamp(Math.round((L.s + v * 0.3) / DS), 0, st.n - 1), a = Math.atan2(this.v[0], this.v[2]) - st.hd[i], off = Math.atan2(Math.sin(a), Math.cos(a));
+    const need = clamp(v * st.k[i] - off * 1.5 - clamp(L.lat, -4, 4) * 0.05, -most, most), against = clamp(-this.steerIn * Math.sign(need) * 3, 0, 1);
+    return lerp(ask, need, h.road * onRoad * (1 - against) * (1 - smooth(0.6, 1.1, Math.abs(off))));
+  }
+
   step(dt) {
-    const C = CAR, st = this.stage, m = this.m, c = this.controls, v = this.v, w = this.w, p = this.p;
+    const C = CAR, H = HANDLING[this.level], st = this.stage, m = this.m, c = this.controls, v = this.v, w = this.w, p = this.p;
     this.F = this.F || [0, 0, 0]; this.T = this.T || [0, 0, 0]; this.F[0] = 0; this.F[1] = -C.mass * G; this.F[2] = 0; this.T[0] = this.T[1] = this.T[2] = 0;
     st.locate(p[0], p[2], this.loc.i, this.loc);
     const vf = v[0] * m[6] + v[1] * m[7] + v[2] * m[8], vl = v[0] * m[0] + v[1] * m[1] + v[2] * m[2], yaw = w[0] * m[3] + w[1] * m[4] + w[2] * m[5];
@@ -54,16 +82,21 @@ class Car {
       if (this.gear > 1 && vf < 0.8 && c.brake > 0.3 && c.throttle < 0.1) this.gear = 0; else if (this.gear === 0 && c.throttle > 0.1 && vf > -1.5) this.gear = 2;
     }
     if (this.gear === 0) { const t = thr; thr = brk; brk = t; }
+    if (H.brake && this.gear > 1 && vf > 8 && c.hand < 0.5 && Math.abs(this.loc.lat) < 7) {     // braking help, only when clearly too fast
+      if ((this.bendT -= dt) <= 0) { this.bendT = 0.03; this.bendV = this.bendSpeed(vf, H.grip) * H.over; }
+      const x = clamp((vf - this.bendV) / 3, 0, 1); thr *= 1 - x * H.brake; brk = Math.max(brk, x * H.brake);
+    }
     // Steering: the front wheels trail towards the direction of travel (as real caster does),
     // and the player's input is added on top. Tapping left or right therefore trims the slide.
     const back = Math.abs(c.steer) < 0.05 || c.steer * this.steerIn < 0, rate = c.analog ? 14 : back ? 6.5 : lerp(4.6, 2.9, clamp(spd / 45, 0, 1));
     this.steerIn += clamp(c.steer - this.steerIn, -rate * dt, rate * dt);
+    let turn = 0, ask = this.steerIn; if (H.yaw && vf > 3) { turn = this.turnRate(H, vf, 1 - smooth(5, 8, Math.abs(this.loc.lat))); ask = lerp(ask, turn / this.most, smooth(3, 8, vf)); }
     const fvl = vl + yaw * C.zf, beta = vf > 2 ? Math.atan2(fvl, vf) : 0; this.beta = vf > 2 ? Math.atan2(vl, vf) : 0;
-    const lim = lerp(0.60, 0.235, smooth(3, 34, spd)), align = (c.analog ? 0.62 : 0.8) * (0.35 + 0.65 * this.assist) * smooth(3, 10, vf);
+    const lim = lerp(0.60, 0.235, smooth(3, 34, spd)), align = (c.analog ? 0.62 : 0.8) * (0.35 + 0.65 * H.assist) * smooth(3, 10, vf);
     // Holding the steering into a slide asks for more angle, so the self-correction backs off;
     // letting go brings it straight back.
     const hold = clamp(-this.steerIn * Math.sign(beta), 0, 1) * smooth(0.12, 0.3, Math.abs(beta)) * (1 - smooth(0.62, 0.95, Math.abs(beta)));
-    const want = clamp(this.steerIn * lim + beta * align * (1 - 0.42 * hold), -0.68, 0.68); this.steer = damp(this.steer, want, 26, dt);
+    const want = clamp(ask * lim + beta * align * (1 - 0.42 * hold), -0.68, 0.68); this.steer = damp(this.steer, want, 26, dt);
 
     // --- suspension ----------------------------------------------------
     let grounded = 0; const W = this.wheels;
@@ -121,12 +154,13 @@ class Car {
       if (hand && !k.front) bt += C.hand; if (this.hold) bt = 5000; if (!auto && spd < 0.6) bt = 900;
       let Fx = 0, Fy = 0, stiff = 0;
       if (N > 0) {
-        const loose = smooth(1.7, 3.4, Math.abs(k.loc.lat)), mu = C.mu * (k.front ? 1 : C.rearGrip) * lerp(0.70, lerp(1, 0.90, loose), k.onRoad) * (1 - 0.055 * clamp(N / 3000 - 1, -0.8, 2.2));
+        const loose = smooth(1.7, 3.4, Math.abs(k.loc.lat)), mu = C.mu * H.grip * (k.front ? 1 : C.rearGrip) * lerp(0.70, lerp(1, 0.90, loose), k.onRoad) * (1 - 0.055 * clamp(N / 3000 - 1, -0.8, 2.2));
         const qx = (k.w * C.r - vx) / ref / C.sr, qy = -vy / ref / (k.front ? C.saF : C.saR), q = Math.hypot(qx, qy) + 1e-6, g = mu * N * gripCurve(q) / q;
         Fx = g * qx; Fy = g * qy; stiff = g * C.r / (ref * C.sr);
         const roll = N * lerp(0.075, 0.017, k.onRoad) * clamp(vx, -1, 1);                 // rolling drag, heavier in the grass
         k.slip = q; const sl = Math.hypot(k.w * C.r - vx, vy); k.sx = sl; if (sl > slide) slide = sl;
         const X = Fx - roll; this.addForce(fx * X + sx * Fy + nx * N, fy * X + sy * Fy + ny * N, fz * X + sz * Fy + nz * N, rx, ry, rz);
+        if (H.flat) { const t = ry * Fy * H.flat; this.T[0] -= t * sz; this.T[2] += t * sx; }
       } else { k.slip = 0; k.sx = 0; }
       const I = C.Iw + (clutch ? 0.11 * ratio * ratio * 0.25 * 0.35 : 0);
       k.w += dt * (T - Fx * C.r) / (I + dt * stiff * C.r); const bd = bt * dt / (I + dt * stiff * C.r); k.w = Math.abs(k.w) <= bd ? 0 : k.w - Math.sign(k.w) * bd;
@@ -138,7 +172,11 @@ class Car {
     // --- body: air, scrapes, trees -------------------------------------
     const dragK = 0.52 * spd; this.F[0] -= dragK * v[0]; this.F[1] -= dragK * v[1]; this.F[2] -= dragK * v[2]; const df = 0.55 * vf * vf; this.F[0] -= m[3] * df; this.F[1] -= m[4] * df; this.F[2] -= m[5] * df;
     if (grounded) {
-      const over = Math.max(0, Math.abs(this.beta) - 0.62), damping = this.assist * (520 + 5200 * over) * smooth(4, 12, spd); this.T[0] -= m[3] * yaw * damping; this.T[1] -= m[4] * yaw * damping; this.T[2] -= m[5] * yaw * damping;
+      const over = Math.max(0, Math.abs(this.beta) - 0.62), damping = H.assist * (520 + 5200 * over) * smooth(4, 12, spd); this.T[0] -= m[3] * yaw * damping; this.T[1] -= m[4] * yaw * damping; this.T[2] -= m[5] * yaw * damping;
+      if (H.yaw && vf > 3) {     // turn in promptly, and gather up a slide before it becomes a spin; the handbrake loosens this
+        const b = this.beta, catchB = Math.sign(b) * Math.max(0, Math.abs(b) - 0.3) * 5, t = clamp((turn - yaw) * 6 + catchB, -5, 5) * C.Iy * H.yaw * smooth(3, 9, vf) * (hand ? 0.35 : 1) * grounded / 4;
+        this.T[0] += m[3] * t; this.T[1] += m[4] * t; this.T[2] += m[5] * t;
+      }
     } else for (let i = 0; i < 3; i++) this.T[i] -= w[i] * 900;
     for (let i = 0; i < 8; i++) {
       const lx = i & 1 ? 0.84 : -0.84, hi = i & 2, ly = hi ? 0.92 : -0.22, lz = i & 4 ? (hi ? 0.2 : 1.95) : (hi ? -1.45 : -1.9);

@@ -11,6 +11,8 @@ No install. Open the live page, or open `index.html` in a desktop browser.
 
 Keyboard: arrows or WASD to drive, Space for handbrake, C to change camera, R to reset, Esc to pause.
 
+Handling: Options has a six-step scale, from Raw and Sim to Arcade. Balanced is the default. You can change it mid-stage from the pause menu. Each step keeps its own best time and ghost; a run counts for the easiest step used.
+
 ## Work on it
 
 Source lives in `src/`. Textures, sky, fonts, and Three.js live in `assets/`.
