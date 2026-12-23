@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loose Surface</title>
+<meta name="claude:search" content="Loose Surface is an original 3D rally driving game that runs in the browser. Drive the Kova RS hatchback down one point-to-point gravel stage through a spruce forest at low golden sun, against the clock and a ghost of your best run, with pace notes, driver, bonnet and two chase cameras. Rally racing, drifting, time trial.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face{font-family:"Saira Semi Condensed";font-weight:500;src:url(@@saira500@@) format("woff2")}
+@font-face{font-family:"Saira Semi Condensed";font-weight:700;src:url(@@saira700@@) format("woff2")}
+:root{color-scheme:dark;--cream:#f3eddd;--ink:#101517;--teal:#0f3a43;--orange:#ee5a22;--ok:#7fe0b2;--bad:#ff9c7a;--sh:0 1px 3px rgba(0,0,0,.65),0 0 14px rgba(0,0,0,.35)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#0c1112;color:var(--cream);font:500 17px/1.4 "Saira Semi Condensed","Arial Narrow",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+b,strong{font-weight:700}
+
+/* loading */
+#load{position:fixed;inset:0;z-index:9;display:grid;align-content:end;gap:14px;padding:clamp(24px,6vw,80px);background:#0c1112;transition:opacity .7s}
+#load.gone{opacity:0;pointer-events:none}
+#load strong{font-size:clamp(44px,9vw,120px);line-height:.88;letter-spacing:-.02em}
+#loadText{max-width:60ch}
+#load div{height:4px;background:#23302f}#loadBar{display:block;height:100%;background:var(--orange);transform:scaleX(0);transform-origin:0 0;transition:transform .3s}
+
+/* driving display */
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .35s;text-shadow:var(--sh);font-variant-numeric:tabular-nums}
+.play #hud{opacity:1}.nohud #hud{opacity:0}
+#clock{position:absolute;left:clamp(16px,2.4vw,40px);top:clamp(14px,2.2vw,34px)}
+#time{font-weight:700;font-size:clamp(34px,3.6vw,56px);line-height:1}
+#split{min-height:1.2em;font-weight:700;font-size:clamp(20px,1.9vw,28px)}.up{color:var(--ok)}.dn{color:var(--bad)}
+#notes{position:absolute;top:clamp(12px,2vw,30px);left:50%;transform:translateX(-50%);display:flex;gap:6px;padding:0;list-style:none;text-shadow:none}
+#notes li{position:relative;width:clamp(58px,5.2vw,84px);height:clamp(76px,6.9vw,110px);background:var(--cream);color:var(--ink);opacity:.62}
+#notes li:first-child{width:clamp(76px,6.9vw,110px);opacity:1}
+#notes p{position:absolute;left:7px;right:7px;bottom:3px;display:flex;align-items:baseline;gap:5px;line-height:1.1}
+#notes em{margin-left:auto;font-style:normal;font-size:clamp(13px,1.1vw,17px)}
+body,.screen{scrollbar-width:none}#notes svg{position:absolute;inset:2px 0 auto 0;width:100%;height:72%}
+#notes path{fill:none;stroke:var(--ink);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+#notes b{font-size:clamp(17px,1.7vw,27px)}#notes b:empty{display:none}
+#notes span{font-size:clamp(11px,.9vw,14px)}#notes li[class^=g]:not(:first-child) span{display:none}
+#notes .g1,#notes .g2{background:var(--orange)}#notes .g3{background:#f3bd4a}
+#dash{position:absolute;right:clamp(18px,2.6vw,44px);bottom:clamp(16px,2.4vw,38px);width:clamp(190px,17vw,270px);display:grid;grid-template-columns:auto 1fr;align-items:end;column-gap:16px}
+#gear{font-weight:700;font-size:clamp(70px,7.4vw,118px);line-height:.78}
+#sp{text-align:right;line-height:1}#speed{font-weight:700;font-size:clamp(40px,4.1vw,66px);line-height:.85}
+#revs{grid-column:1/3;height:8px;margin-top:14px;background:rgba(10,16,17,.55);overflow:hidden}#rev{height:100%;background:var(--cream);transform-origin:0 0}
+.hot #rev,.hot #gear{background-color:transparent;color:var(--orange)}.hot #rev{background:var(--orange)}
+#track{position:absolute;left:clamp(18px,2.4vw,40px);bottom:clamp(20px,3vw,44px);height:30vh;width:4px;background:rgba(243,237,221,.38)}
+#prog{position:absolute;inset:0}#prog::after{content:"";position:absolute;left:-5px;bottom:-7px;width:14px;height:14px;background:var(--orange);transform:rotate(45deg)}
+#ticks i{position:absolute;left:-4px;width:12px;height:2px;background:var(--cream)}
+#count{position:absolute;left:0;right:0;top:27%;text-align:center;font-weight:700;font-size:clamp(90px,15vw,220px);line-height:1}
+.pop{animation:pop .9s ease-out both}@keyframes pop{0%{transform:scale(1.35);opacity:0}18%{transform:none;opacity:1}75%{opacity:1}100%{opacity:0}}
+#toast{position:absolute;left:0;right:0;bottom:17%;text-align:center;font-weight:700;font-size:22px;opacity:0;transition:opacity .2s}#toast.on{opacity:1}
+#tips{position:absolute;left:50%;bottom:clamp(18px,3vw,42px);transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:6px 20px;width:min(60vw,760px);transition:opacity .8s}#tips.gone{opacity:0}
+kbd{font:inherit;font-weight:700;padding:0 7px;margin-right:6px;background:var(--cream);color:var(--ink);text-shadow:none}
+
+/* menus */
+.screen{position:fixed;inset:0;display:none;overflow:auto;padding:clamp(22px,5vw,72px);background:linear-gradient(90deg,rgba(9,15,16,.88),rgba(9,15,16,.55) 38%,rgba(9,15,16,0) 66%)}
+.screen.on{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:clamp(18px,3vh,32px)}
+.screen>*{max-width:min(560px,100%)}
+h1{font-size:clamp(60px,10.5vw,158px);line-height:.82;letter-spacing:-.025em;font-weight:700}
+h2{font-size:clamp(38px,5.4vw,76px);line-height:.95;letter-spacing:-.015em}
+.menuBtns{display:grid;justify-items:start;gap:6px}
+.menuBtns button{font-size:24px;font-weight:700;padding:5px 14px 5px 0;transition:transform .12s,color .12s}
+.menuBtns button:hover,.menuBtns button:focus-visible{color:var(--orange);transform:translateX(8px);outline:0}
+.menuBtns .main{font-size:28px;padding:9px 26px;background:var(--orange);color:var(--ink)}.menuBtns .main:hover,.menuBtns .main:focus-visible{background:var(--cream);color:var(--ink);transform:none}
+#medals{display:flex;gap:26px;padding:0;list-style:none;font-variant-numeric:tabular-nums}#medals b{display:block}[data-m=Gold] b,#resMedal[data-m=Gold]{color:#f3bd4a}[data-m=Silver] b,#resMedal[data-m=Silver]{color:#cfdadd}[data-m=Bronze] b,#resMedal[data-m=Bronze]{color:#dd9160}
+table{border-collapse:collapse;font-size:20px;font-variant-numeric:tabular-nums}td{padding:7px 30px 7px 0;border-bottom:1px solid rgba(243,237,221,.22)}
+#resTime{font-weight:700;font-size:clamp(64px,10vw,140px);line-height:.85;font-variant-numeric:tabular-nums}#resMedal{font-size:24px;font-weight:700}
+#options{background:rgba(9,15,16,.86)}#options>*{max-width:900px}#optList{display:grid;gap:14px;width:100%}
+.row{display:grid;grid-template-columns:170px 1fr;align-items:center;gap:8px 18px}.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{padding:6px 14px;background:rgba(243,237,221,.12)}.seg button:hover{background:rgba(243,237,221,.26)}.seg [aria-pressed=true]{background:var(--cream);color:var(--ink);font-weight:700}
+@media(max-width:620px){.row{grid-template-columns:1fr}#notes li:nth-child(3){display:none}#tips{width:88vw;bottom:120px}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition-duration:.01s!important}}
+</style>
+</head>
+<body class="menu">
+<canvas id="view" aria-label="Rally stage"></canvas>
+<div id="hud">
+  <div id="clock"><div id="time">0:00.00</div><div id="split"></div></div>
+  <ol id="notes" aria-hidden="true"></ol>
+  <div id="track"><div id="ticks"></div><div id="prog"></div></div>
+  <div id="count"></div><div id="toast" role="status"></div>
+  <div id="tips"><span><kbd>W</kbd>go</span><span><kbd>S</kbd>brake</span><span><kbd>A</kbd><kbd>D</kbd>steer</span><span><kbd>Space</kbd>handbrake</span><span><kbd>C</kbd>camera</span><span><kbd>R</kbd>reset</span><span><kbd>Esc</kbd>pause</span></div>
+  <div id="dash"><div id="gear">1</div><div id="sp"><div id="speed">0</div>km/h</div><div id="revs"><div id="rev"></div></div></div>
+</div>
+
+<section class="screen on" id="title">
+  <h1>Loose<br>Surface</h1>
+  <p>Kuusela forest stage, <span id="len"></span> of gravel. <span id="bestLine"></span></p>
+  <ul id="medals"></ul>
+  <div class="menuBtns"><button class="main" id="go">Start stage</button><button data-open>Options</button><button data-full>Full screen</button></div>
+</section>
+<section class="screen" id="paused">
+  <h2>Paused</h2>
+  <div class="menuBtns"><button class="main" id="resume">Resume</button><button id="restart">Restart stage</button><button data-open>Options</button><button data-full>Full screen</button><button id="quit">Leave stage</button></div>
+</section>
+<section class="screen" id="result">
+  <h2 id="resTitle"></h2><div id="resTime"></div><div id="resMedal"></div>
+  <table><tbody id="resBody"></tbody></table>
+  <div class="menuBtns"><button class="main" id="again">Run it again</button><button data-open>Options</button><button id="home">Main menu</button></div>
+</section>
+<section class="screen" id="options"><h2>Options</h2><div id="optList"></div><div class="menuBtns"><button class="main" id="optBack">Done</button></div></section>
+
+<div id="load"><strong>Loose<br>Surface</strong><p id="loadText">Loading</p><div><span id="loadBar"></span></div></div>
+
+<script>@@three@@</script>
+<script>const ASSETS=@@assets@@;const WORLD=@@world@@;</script>
+<script>
+'use strict';
+@@code@@
+</script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# Loose Surface
+
+Browser rally game. Drive the Kova RS hatchback down one gravel forest stage, against the clock and a ghost of your best run.
+
+No install. Open the live page, or open `index.html` in a desktop browser.
+
+## Play
+
+- Live: https://towapoman.github.io/loose-surface/
+- Local: open `index.html`
+
+Keyboard: arrows or WASD to drive, Space for handbrake, C to change camera, R to reset, Esc to pause.
+
+## Work on it
+
+Source lives in `src/`. Textures, sky, fonts, and Three.js live in `assets/`.
+
+Rebuild the single-file game:
+
+```bash
+python build.py
+```
+
+That writes `Loose Surface.html` and `index.html`.
