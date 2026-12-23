@@ -36,8 +36,8 @@ const mat = o => new THREE.ShaderMaterial(Object.assign({}, o, { uniforms: Objec
 function patchPBR(m, tag, extra) {
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, SH, extra ? extra.uniforms : {});
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;varying vec3 vLP;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 wpp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nwpp=instanceMatrix*wpp;\n#endif\nvLP=position; vWP=(modelMatrix*wpp).xyz;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;varying vec3 vLP;' + (extra && extra.vpars || ''))
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 wpp=vec4(transformed,1.);\n#ifdef USE_INSTANCING\nwpp=instanceMatrix*wpp;\n#endif\n' + (extra && extra.vmap || 'vLP=position;') + ' vWP=(modelMatrix*wpp).xyz;');
     const L = THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color*=sunV;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + LIGHT + '\nvarying vec3 vWP;varying vec3 vLP;' + (extra && extra.pars || ''))
       .replace('#include <map_fragment>', '#include <map_fragment>\n' + (extra && extra.map || ''))

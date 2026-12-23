@@ -59,8 +59,8 @@ class Pipeline {
   async compile(world, scene, fx, cam) {
     const extra = new THREE.Scene(), g = this.quad.geometry; for (const m of [this.mAO, this.mTAA, this.mBright, this.mBlur, this.mShaft, this.mComp, this.mFin]) extra.add(new THREE.Mesh(g, m)); const jobs = [[scene, cam], [extra, this.quadCam], [fx.scene, cam], [world.shadowScene, this.camT]]; if (this.casters) jobs.push([this.casters, this.camC]); this.r.setRenderTarget(this.A); await Promise.all(jobs.map(([s, c]) => this.r.compileAsync(s, c))); this.r.setRenderTarget(null);
   }
-  setCasters(root) {         // light-weight stand-ins for the car, used only to draw its shadow
-    const s = this.casters = new THREE.Scene(); s.matrixWorldAutoUpdate = false; s.list = []; root.traverse(o => { if (!o.isMesh || !o.userData.cast) return; const m = new THREE.Mesh(o.geometry, o.userData.shadowMat || this.depthMat); m.frustumCulled = false; m.matrixAutoUpdate = false; s.add(m); s.list.push([o, m]); });
+  setCasters(...roots) {         // light-weight stand-ins for the car, used only to draw its shadow
+    const s = this.casters = new THREE.Scene(); s.matrixWorldAutoUpdate = false; s.list = []; for (const root of roots) root.traverse(o => { if (!o.isMesh || !o.userData.cast) return; const m = new THREE.Mesh(o.geometry, o.userData.shadowMat || this.depthMat); m.frustumCulled = false; m.matrixAutoUpdate = false; s.add(m); s.list.push([o, m]); });
   }
   setQuality(k) { this.lvl = 1; this.hot = 0; this.Q = QUALITY[k]; this.qk = k; this.resize(); }
   resize() {
@@ -77,7 +77,7 @@ class Pipeline {
   shadows(world, scene, cam, carPos) {
     const r = this.r, f = this.v1 || (this.v1 = new THREE.Vector3()), c = this.v2 || (this.v2 = new THREE.Vector3()); cam.getWorldDirection(f); f.y = 0; f.normalize(); c.copy(cam.position).addScaledVector(f, 26);
     if (c.distanceToSquared(this.shAt) > 100) { this.shAt.copy(c); this.lightCam(this.camT, c, 120); this.shadowMatrix(this.camT, SH.uShTM.value, 0.0011); r.setRenderTarget(this.shT); r.clear(); r.render(world.shadowScene, this.camT); }      // trees and sun stand still, so only redraw after moving 10 m
-    c.set(...carPos); this.lightCam(this.camC, c, 8); this.shadowMatrix(this.camC, SH.uShCM.value, 0.0035); r.setRenderTarget(this.shC); r.clear(); if (this.casters) { for (const [a, b] of this.casters.list) b.matrixWorld.copy(a.matrixWorld); r.render(this.casters, this.camC); }
+    c.set(...carPos); this.lightCam(this.camC, c, 8); this.shadowMatrix(this.camC, SH.uShCM.value, 0.0035); r.setRenderTarget(this.shC); r.clear(); if (this.casters) { for (const [a, b] of this.casters.list) { b.visible = a.visible && a.parent.visible; b.matrixWorld.copy(a.matrixWorld); } r.render(this.casters, this.camC); }
   }
 
   render(world, scene, cam, fx, carPos, o) {

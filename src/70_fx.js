@@ -8,10 +8,11 @@ class Particles {           // drawn into a half-size target, so thick dust stay
       vertexShader: `attribute vec4 iA,iB; varying vec2 vU; varying vec3 vW; varying float vA,vK,vZ,vS; void main(){ vec4 c=viewMatrix*vec4(iA.xyz,1.); float a=iB.y,ca=cos(a),sa=sin(a); vec2 q=mat2(ca,sa,-sa,ca)*position.xy; c.xy+=q*iA.w; vU=position.xy*.5+.5; vA=iB.x; vK=iB.z; vS=iA.w; vW=(inverse(viewMatrix)*c).xyz; vZ=-c.z; gl_Position=projectionMatrix*c; }`,
       fragmentShader: `uniform sampler2D uDepth,uPuff; uniform vec4 uScr; uniform vec2 uNF; varying vec2 vU; varying vec3 vW; varying float vA,vK,vZ,vS;
       void main(){ float d=texture(uDepth,gl_FragCoord.xy*uScr.xy).r; float z=uNF.x*uNF.y/(uNF.y-d*(uNF.y-uNF.x));
-        if(vK>.5){ if(z<vZ) discard; vec2 e=vU-.5; float r=length(e)*(1.+.22*sin(atan(e.y,e.x)*3.+vS*900.)); if(r>.40||vZ<1.2) discard; vec2 sh=shadeAt(vW); vec3 c=vec3(.125,.108,.09)*(uSky*.7*sh.g+uSunCol*sh.r*.55*(.45+vU.y*.7)); gl_FragColor=vec4(c,1.); return; }
+        if(vK>.5&&vK<1.5){ if(z<vZ) discard; vec2 e=vU-.5; float r=length(e)*(1.+.22*sin(atan(e.y,e.x)*3.+vS*900.)); if(r>.40||vZ<1.2) discard; vec2 sh=shadeAt(vW); vec3 c=vec3(.125,.108,.09)*(uSky*.7*sh.g+uSunCol*sh.r*.55*(.45+vU.y*.7)); gl_FragColor=vec4(c,1.); return; }
+        if(vK>3.5){ if(z<vZ||length(vU-.5)>.4) discard; gl_FragColor=vec4(vec3(9.,3.6,.8)*vA,1.); return; }
         float soft=clamp((z-vZ)/(.25+vS*.55),0.,1.)*smoothstep(.5,2.2,vZ); vec4 t=texture(uPuff,vU); float a=t.a*vA*soft; if(a<.004) discard;
         vec2 sh=shadeAt(vW); vec3 V=normalize(vW-cameraPosition); float g=max(dot(V,uSun),0.); vec3 n=vec3(t.rg*2.-1.,.6); float side=.72+.28*n.y;
-        vec3 c=vec3(.46,.385,.30)*(uSky*mix(.55,.95,sh.g)+uSunCol*mix(sh.r,.5,.25)*(.34*side+1.25*pow(g,5.))); c=fogged(c,vW); gl_FragColor=vec4(c*a,a); }` });
+        vec3 c=(vK>2.5?vec3(.045,.045,.05):vK>1.5?vec3(.62,.65,.68):vec3(.46,.385,.30))*(uSky*mix(.55,.95,sh.g)+uSunCol*mix(sh.r,.5,.25)*(.34*side+1.25*pow(g,5.))); c=fogged(c,vW); gl_FragColor=vec4(c*a,a); }` });
     const o = new THREE.Mesh(g, m); o.frustumCulled = false; this.scene.add(o);
   }
   puff() {                  // one soft cloud sprite: normals in RG, density in A
@@ -32,9 +33,9 @@ class Particles {           // drawn into a half-size target, so thick dust stay
     });
   }
   update(dt, cam) {
-    const wind = 0.5, P = this.p; let j = 0; for (let i = 0; i < P.length; i++) { const p = P[i]; p.t += dt; if (p.t >= p.l) continue; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.k) p.vy -= 9.8 * dt; else { const f = Math.exp(-2.1 * dt); p.vx = p.vx * f + wind * (1 - f); p.vz *= f; p.vy = p.vy * f + 0.10 * (1 - f); p.s += p.g * dt * (1 - 0.6 * p.t / p.l); p.r += p.w * dt; } P[j++] = p; } P.length = j;
+    const wind = 0.5, P = this.p; let j = 0; for (let i = 0; i < P.length; i++) { const p = P[i]; p.t += dt; if (p.t >= p.l) continue; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.k === 1 || p.k === 4) p.vy -= 9.8 * dt; else { const f = Math.exp(-2.1 * dt); p.vx = p.vx * f + wind * (1 - f); p.vz *= f; p.vy = p.vy * f + (p.k ? 1.1 : 0.10) * (1 - f); p.s += p.g * dt * (1 - 0.6 * p.t / p.l); p.r += p.w * dt; } P[j++] = p; } P.length = j;
     const c = cam.position; for (const p of P) p.d = (p.x - c.x) ** 2 + (p.y - c.y) ** 2 + (p.z - c.z) ** 2; P.sort((a, b) => b.d - a.d); const A = this.A.array, B = this.B.array;
-    P.forEach((p, i) => { const k = i * 4, f = p.t / p.l; A[k] = p.x; A[k + 1] = p.y; A[k + 2] = p.z; A[k + 3] = p.s; B[k] = p.k ? 1 : p.a * Math.min(1, p.t * 9) * (1 - f) ** 1.35; B[k + 1] = p.r; B[k + 2] = p.k; }); this.g.instanceCount = P.length; this.A.needsUpdate = this.B.needsUpdate = true;
+    P.forEach((p, i) => { const k = i * 4, f = p.t / p.l; A[k] = p.x; A[k + 1] = p.y; A[k + 2] = p.z; A[k + 3] = p.s; B[k] = p.k === 4 ? 1 - f : p.k === 1 ? 1 : p.a * Math.min(1, p.t * 9) * (1 - f) ** 1.35; B[k + 1] = p.r; B[k + 2] = p.k; }); this.g.instanceCount = P.length; this.A.needsUpdate = this.B.needsUpdate = true;
   }
   clear() { this.p.length = 0; }
 }

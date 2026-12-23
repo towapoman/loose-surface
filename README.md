@@ -11,7 +11,9 @@ No install. Open the live page, or open `index.html` in a desktop browser.
 
 Keyboard: arrows or WASD to drive, Space for handbrake, C to change camera, R to reset, Esc to pause.
 
-Handling: Options has a six-step scale, from Raw and Sim to Arcade. Balanced is the default. You can change it mid-stage from the pause menu. Each step keeps its own best time and ghost; a run counts for the easiest step used.
+Handling: Options has a six-step scale, from Raw and Sim to Arcade. Balanced is the default. No step steers or brakes for you. You can change it mid-stage from the pause menu. Each step keeps its own best time and ghost; a run counts for the easiest step used.
+
+Crash damage: Options has Full, Looks only and Off. With Full, hard hits also bend the steering, weaken the engine and can tear off a wheel. R puts the car back on the road and repairs the mechanics for extra seconds; the dents stay until you restart.
 
 ## Work on it
 

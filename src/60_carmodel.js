@@ -33,6 +33,32 @@ function bodyShell() {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); g.computeVertexNormals(); return g;
 }
 
+// Splits triangles so that every edge is shorter than `max` and panel gaps run exactly along the `cuts` planes.
+// Crushing needs the extra points; until something hits the car the surface looks the same as before.
+function refine(g, cuts, max) {
+  let P = Array.from(g.attributes.position.array), N = Array.from(g.attributes.normal.array), I = Array.from(g.index.array);
+  const split = at => {
+    const made = new Map(), O = []; let n = 0; const mid = (a, b) => { const k = a < b ? a * 1e6 + b : b * 1e6 + a; let v = made.get(k); if (v !== undefined) return v; const lo = Math.min(a, b), hi = Math.max(a, b), t = at(lo, hi); v = -1; if (t > 0) { v = P.length / 3; for (let c = 0; c < 3; c++) P.push(lerp(P[lo * 3 + c], P[hi * 3 + c], t)); const m = [0, 1, 2].map(c => lerp(N[lo * 3 + c], N[hi * 3 + c], t)), l = Math.hypot(...m) || 1; N.push(m[0] / l, m[1] / l, m[2] / l); n++; } made.set(k, v); return v; };
+    for (let i = 0; i < I.length; i += 3) {
+      let a = I[i], b = I[i + 1], c = I[i + 2], ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); const k = (ab >= 0) + (bc >= 0) + (ca >= 0); if (!k) { O.push(a, b, c); continue; } if (k === 3) { O.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca); continue; }
+      while (k === 1 ? ab < 0 : ca >= 0) { [a, b, c] = [b, c, a]; [ab, bc, ca] = [bc, ca, ab]; } if (k === 1) O.push(a, ab, c, ab, b, c); else O.push(ab, b, bc, a, ab, bc, a, bc, c);
+    } I = O; return n;
+  };
+  for (const f of cuts) split((a, b) => { const u = f(P[a * 3], P[a * 3 + 1] + RIDE, P[a * 3 + 2]), v = f(P[b * 3], P[b * 3 + 1] + RIDE, P[b * 3 + 2]); return u * v < 0 && Math.min(Math.abs(u), Math.abs(v)) > 2e-3 ? u / (u - v) : 0; });
+  for (let k = 0; k < 6; k++) if (!split((a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]) > max ? 0.5 : 0)) break;
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); o.setIndex(I); return o;
+}
+// Bodywork that can come off. Each test takes a point in ground coordinates.
+const PANELS = {
+  cuts: [(x, y, z) => z - 0.93, (x, y, z) => z - 1.87, (x, y, z) => x - 0.80 + (z - 0.90) * 0.104, (x, y, z) => -x - 0.80 + (z - 0.90) * 0.104, (x, y, z) => z - 0.16 * y - 1.66, (x, y, z) => z > 1.2 ? y - 0.53 : 1, (x, y, z) => z + 1.70, (x, y, z) => z < -1.2 ? y - 0.60 : 1],
+  bonnet: (x, y, z) => z > 0.93 && z < 1.87 && y > 0.70 && Math.abs(x) < 0.80 - (z - 0.90) * 0.104, bumperF: (x, y, z) => z - 0.16 * y > 1.66 && y < 0.53, bumperR: (x, y, z) => z < -1.70 && y < 0.60,
+};
+function panelGeo(g, test) {   // the triangles that pass the test, with their own points
+  const P = g.attributes.position.array, N = g.attributes.normal.array, I = g.index.array, m = new Map(), p = [], n = [], o = []; for (let i = 0; i < I.length; i += 3) { const c = [0, 1, 2].map(k => (P[I[i] * 3 + k] + P[I[i + 1] * 3 + k] + P[I[i + 2] * 3 + k]) / 3); if (!test(c[0], c[1] + RIDE, c[2])) continue; for (let k = 0; k < 3; k++) { const v = I[i + k]; let q = m.get(v); if (q === undefined) { q = p.length / 3; m.set(v, q); p.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); n.push(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]); } o.push(q); } }
+  const r = new THREE.BufferGeometry(); r.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); r.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); r.setIndex(o); return r;
+}
+const withRest = g => { const n = g.attributes.position.count; g.setAttribute('aRest', new THREE.BufferAttribute(g.attributes.position.array.slice(), 3)); g.setAttribute('aDmg', new THREE.BufferAttribute(new Float32Array(n * 2), 2)); return g; };
+
 function flares() {          // wide arches standing proud of the body
   const G = []; for (const sx of [1, -1]) for (const [zc, w] of [[CAR.zf, 0.925], [CAR.zr, 0.94]]) {
     const prof = [[0.372, 0.74], [0.374, w - 0.02], [0.388, w], [0.43, w - 0.003], [0.475, w - 0.03], [0.505, w - 0.075]], P = [], I = [], n = 26, W = prof.length;
@@ -93,48 +119,66 @@ function paintLivery() {
 
 class CarModel {
   constructor(barkTex) {
-    this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.uInside = { value: 0 }; this.uBrake = { value: 0 }; this.uDirt = { value: 0.2 };
+    this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.uInside = { value: 0 }; this.uBrake = { value: 0 }; this.uDirt = { value: 0.2 }; this.uGlass = { value: new THREE.Vector4() }; this.uCrack = { value: new THREE.Vector4(0.3, 0.5, 0, -1.6) }; this.uLamp = { value: 1 };
     const [col, msk] = paintLivery();
     const shader = arch => ({
-      key: 'liv' + arch, uniforms: { uLiv: { value: col }, uMsk: { value: msk }, uInside: this.uInside, uBrake: this.uBrake, uDirt: this.uDirt, uDirtT: { value: barkTex } },
-      pars: `uniform sampler2D uLiv,uMsk,uDirtT; uniform float uInside,uBrake,uDirt; vec3 gM; float gD;`,
+      key: 'liv' + arch, uniforms: { uLiv: { value: col }, uMsk: { value: msk }, uInside: this.uInside, uBrake: this.uBrake, uDirt: this.uDirt, uDirtT: { value: barkTex }, uGlass: this.uGlass, uCrack: this.uCrack },
+      vpars: 'attribute vec3 aRest; attribute vec2 aDmg; varying vec2 vDm;', vmap: 'vLP=aRest; vDm=aDmg;',      // the paint stays on the metal when the metal moves
+      pars: `uniform sampler2D uLiv,uMsk,uDirtT; uniform float uInside,uBrake,uDirt; uniform vec4 uGlass,uCrack; varying vec2 vDm; vec3 gM; float gD,gB;
+        float cracks(vec2 p,float k){ float r=length(p),R=k*1.35+.06; if(r>R) return 0.; float a=atan(p.y,p.x),w=max(length(fwidth(p))*.36,.0009),g=0.;
+          for(int i=0;i<2;i++){ float N=i==0?9.:17., q=(a/6.2831853+.5)*N+float(i)*.37+.10*sin(r*(13.+float(i)*9.)+a*2.), id=mod(floor(q),N), h=fract(sin(id*91.7+float(i)*13.)*437.5), l=abs(fract(q)-.3-.4*h)/N*6.2831853*r; g=max(g,(1.-smoothstep(w*.4,w*1.5,l))*step(r,R*(.45+.55*h))*step(i==0?0.:.09,r)); if(i==0) for(int j=1;j<4;j++){ float rr=R*(.13*float(j)*float(j)*.55+.10)*(.86+.28*fract(h*float(j)*7.3)); g=max(g,(1.-smoothstep(w*.4,w*1.5,abs(r-rr)))*step(.25,fract(h*float(j)*3.1))*.75); } }
+          return max(g,1.-smoothstep(.012,.05,r)); }`,
       map: `vec3 lp=vLP+vec3(0.,${RIDE},0.); vec3 gx=dFdx(lp),gy=dFdy(lp),fn=normalize(cross(gx,gy)); vec3 an=abs(fn); vec2 uv0,ux,uy; const vec2 K=vec2(${PX}./${LW}.,${PX}./${LH}.);
         ${arch ? `if(abs(lp.x)>.45&&min(length(vec2(lp.z-(${CAR.zf}),lp.y-.335)),length(vec2(lp.z-(${CAR.zr}),lp.y-.335)))<.395) discard;` : ''}
         if(an.x>.60){ float s=lp.x>0.?1.:-1.; uv0=vec2(s>0.?2.1-lp.z:lp.z+2.1,(1.5-lp.y)+(s>0.?0.:680./${PX}.)); ux=vec2(-s*gx.z,-gx.y); uy=vec2(-s*gy.z,-gy.y); }
         else if((an.z>.75||(abs(lp.z)>1.9&&fn.y<.45))&&lp.y<.96){ bool f=lp.z>0.; uv0=vec2(f?lp.x+.95:1000./${PX}.+.95-lp.x,2280./${PX}.+1.5-lp.y); ux=vec2(f?gx.x:-gx.x,-gx.y); uy=vec2(f?gy.x:-gy.x,-gy.y); }
         else { uv0=vec2(2.1-lp.z,1360./${PX}.+lp.x+.95); ux=vec2(-gx.z,gx.x); uy=vec2(-gy.z,gy.x); }
-        uv0*=K; ux*=K; uy*=K; uv0.y=1.-uv0.y; ux.y=-ux.y; uy.y=-uy.y; gM=textureGrad(uMsk,uv0,ux,uy).rgb; if(uInside>.5&&gM.g>.5) discard;
+        uv0*=K; ux*=K; uy*=K; uv0.y=1.-uv0.y; ux.y=-ux.y; uy.y=-uy.y; gM=textureGrad(uMsk,uv0,ux,uy).rgb; float ck=0.; if(gM.g>.5){ bool sd=an.x>.60; float gl=sd?(lp.x>0.?uGlass.z:uGlass.w):lp.z>0.?uGlass.x:uGlass.y; if(gl>=1.) discard; if(gl>0.) ck=cracks(sd?vec2(lp.z+.3,lp.y-1.2):lp.z>0.?lp.xz-uCrack.xy:lp.xz-uCrack.zw,gl*(lp.z>0.&&!sd?1.1:.6)); if(uInside>.5&&ck<.25) discard; }
         vec3 lc=textureGrad(uLiv,uv0,ux,uy).rgb; float dn=texture2D(uDirtT,lp.zy*.9+lp.x).g*.6+texture2D(uDirtT,lp.zy*3.1).r*.4; gD=clamp(uDirt*(1.5-lp.y*1.05+(lp.z<-1.5?.55:0.))*(.35+1.8*dn),0.,.94)*(1.-gM.g*.75);
-        diffuseColor.rgb=mix(lc,vec3(.23,.175,.12),gD); if(!gl_FrontFacing){ gl_FragColor=vec4(vec3(.010,.0115,.013)*(uSky+.25)*mix(.4,1.,shadeAt(vWP).g),0.); return; }`,
-      mr: `roughnessFactor=gl_FrontFacing?mix(gM.r,.95,gD):.9; metalnessFactor=0.;`,
-      cc: `material.clearcoat=gl_FrontFacing?1.-gD*.95:0.;`,
-      em: `if(gl_FrontFacing) totalEmissiveRadiance+=gM.b*(1.-gD)*(vLP.z>0.?vec3(1.5,1.45,1.3)*1.5:vec3(2.6,.08,.04)*(.10+2.2*uBrake));`,
+        float sn=clamp((texture2D(uDirtT,lp.zy*1.1+lp.xz*.7).r*.55+texture2D(uDirtT,vec2(lp.y*4.5+lp.x*2.,lp.z*.55)).g*.45-.0555)*20.+.5,0.,1.);       // long scratches where something slid past, chips where the metal folded
+        gB=(1.-gM.g)*max((1.-smoothstep(0.,.10,sn-.44*vDm.y))*step(.02,vDm.y),(1.-smoothstep(0.,.08,sn-.36*vDm.x))*step(.04,vDm.x));
+        lc=mix(lc,mix(vec3(.46,.47,.48),vec3(.17,.165,.16),smoothstep(.05,.5,sn)),gB); lc=mix(lc,vec3(.55,.62,.65),ck*.6); lc*=1.-.18*vDm.x; diffuseColor.rgb=mix(lc,vec3(.23,.175,.12),gD*(1.-gB*.6)); if(!gl_FrontFacing){ gl_FragColor=vec4(mix(vec3(.010,.0115,.013),vec3(.32),ck)*(uSky+.25)*mix(.4,1.,shadeAt(vWP).g),0.); return; }`,
+      mr: `roughnessFactor=gl_FrontFacing?mix(mix(gM.r,.95,gD),.42,gB):.9; metalnessFactor=gB*.45;`,
+      cc: `material.clearcoat=gl_FrontFacing?(1.-gD*.95)*(1.-gB):0.;`,
+      em: `if(gl_FrontFacing) totalEmissiveRadiance+=gM.b*(1.-gD)*(1.-smoothstep(.10,.35,vDm.x))*(vLP.z>0.?vec3(1.5,1.45,1.3)*1.5:vec3(2.6,.08,.04)*(.10+2.2*uBrake));`,
     });
-    const P = (o, x) => patchPBR(new THREE.MeshStandardMaterial(Object.assign({ envMapIntensity: 1 }, o)), 0, x);
-    const PP = x => patchPBR(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, color: 0xffffff, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.25 }), 0, x), paint = PP(shader(1)), paint2 = PP(shader(0));
+    // `loose` makes the same material for a piece that no longer moves with the car
+    const P = (o, x, tag) => { const m = patchPBR(new THREE.MeshStandardMaterial(Object.assign({ envMapIntensity: 1 }, o)), tag || 0, x); m.userData.loose = () => P(o, x, 1); return m; };
+    const PP = (x, tag) => { const m = patchPBR(new THREE.MeshPhysicalMaterial({ side: THREE.DoubleSide, color: 0xffffff, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.25 }), tag || 0, x); m.userData.loose = () => PP(x, 1); return m; }, paint = PP(shader(1)), paint2 = PP(shader(0));
     const blk = this.blk = P({ color: 0x0c0e10, roughness: 0.62 }), sat = P({ color: 0x17191c, roughness: 0.38, metalness: 0.5 }), teal = P({ color: 0x0f3a43, roughness: 0.3 }), org = P({ color: 0xd9481a, roughness: 0.55 });
-    const add = (g, m, parent) => { const o = new THREE.Mesh(g, m); (parent || this.body).add(o); return o; }, Y = y => y - RIDE, box = (w, h, d, x, y, z, rx, ry, rz) => placed(new THREE.BoxGeometry(w, h, d), x, Y(y), z, rx, ry, rz);
-    const glassShadow = new THREE.ShaderMaterial({ side: THREE.DoubleSide, colorWrite: false, uniforms: { uMsk: { value: msk } }, vertexShader: 'varying vec3 p,n; void main(){ p=position; n=normal; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
+    let part = ''; const add = (g, m, parent) => { const o = new THREE.Mesh(g, m); if (part) o.userData.part = part; (parent || this.body).add(o); return o; }, Y = y => y - RIDE, box = (w, h, d, x, y, z, rx, ry, rz) => placed(new THREE.BoxGeometry(w, h, d), x, Y(y), z, rx, ry, rz);
+    const glassShadow = new THREE.ShaderMaterial({ side: THREE.DoubleSide, colorWrite: false, uniforms: { uMsk: { value: msk } }, vertexShader: 'attribute vec3 aRest; varying vec3 p,n; void main(){ p=aRest; n=normal; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
       fragmentShader: `uniform sampler2D uMsk; varying vec3 p,n; void main(){ vec3 lp=p+vec3(0.,${RIDE},0.),fn=normalize(n); vec2 u; if(abs(fn.x)>.6){ float s=lp.x>0.?1.:-1.; u=vec2(s>0.?2.1-lp.z:lp.z+2.1,(1.5-lp.y)+(s>0.?0.:680./${PX}.)); } else u=vec2(2.1-lp.z,1360./${PX}.+lp.x+.95); u*=vec2(${PX}./${LW}.,${PX}./${LH}.); u.y=1.-u.y; if(lp.y>.96&&textureLod(uMsk,u,1.).g>.5) discard; gl_FragColor=vec4(1.); }` });
-    this.shellGeo = bodyShell(); add(this.shellGeo, paint).userData.shadowMat = glassShadow; add(flares(), paint2);
+    this.shellGeo = bodyShell(); const fine = refine(this.shellGeo, PANELS.cuts, 0.12), names = ['bonnet', 'bumperF', 'bumperR'];
+    add(withRest(panelGeo(fine, (x, y, z) => !names.some(n => PANELS[n](x, y, z)))), paint).userData.shadowMat = glassShadow; add(withRest(flares()), paint2); for (const n of names) { part = n; add(withRest(panelGeo(fine, PANELS[n])), paint2); } part = '';
     // dark wheel wells and floor
     const wells = []; for (const s of [-1, 1]) for (const z of [CAR.zf, CAR.zr]) { const g = new THREE.CylinderGeometry(0.40, 0.40, 0.42, 20, 1, true); g.rotateZ(Math.PI / 2); g.translate(s * 0.62, Y(0.335), z); wells.push(g); wells.push(placed(new THREE.CircleGeometry(0.40, 20), s * 0.42, Y(0.335), z, 0, s * Math.PI / 2, 0)); } wells.push(box(1.5, 0.05, 3.7, 0, 0.23, 0)); add(mergeGeo(wells), P({ color: 0x08090a, roughness: 1, side: THREE.DoubleSide }));
     // aero, scoop, mirrors, flaps
-    const wing = new THREE.Shape(); wing.moveTo(0, 0); wing.quadraticCurveTo(0.10, 0.035, 0.30, 0.055); wing.lineTo(0.30, 0.040); wing.quadraticCurveTo(0.12, 0.0, 0, -0.012); const wg = new THREE.ExtrudeGeometry(wing, { depth: 1.46, bevelEnabled: false, curveSegments: 5 }); wg.rotateY(Math.PI / 2); wg.translate(-0.73, Y(1.445), -1.50);
+    part = 'wing'; const wing = new THREE.Shape(); wing.moveTo(0, 0); wing.quadraticCurveTo(0.10, 0.035, 0.30, 0.055); wing.lineTo(0.30, 0.040); wing.quadraticCurveTo(0.12, 0.0, 0, -0.012); const wg = new THREE.ExtrudeGeometry(wing, { depth: 1.46, bevelEnabled: false, curveSegments: 5 }); wg.rotateY(Math.PI / 2); wg.translate(-0.73, Y(1.445), -1.50);
     add(mergeGeo([wg.toNonIndexed ? wg : wg, box(0.018, 0.20, 0.37, 0.735, 1.445, -1.655), box(0.018, 0.20, 0.37, -0.735, 1.445, -1.655)]), org); add(mergeGeo([box(0.018, 0.17, 0.13, 0.40, 1.385, -1.52), box(0.018, 0.17, 0.13, -0.40, 1.385, -1.52), box(1.44, 0.028, 0.03, 0, 1.512, -1.805)]), blk);
-    const scoop = new THREE.BoxGeometry(0.34, 0.075, 0.34, 1, 1, 1); { const p = scoop.attributes.position; for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0 && p.getY(i) > 0) { p.setY(i, -0.02); p.setX(i, p.getX(i) * 0.8); } scoop.computeVertexNormals(); } add(placed(scoop, 0, Y(1.478), -0.08), teal); add(box(0.29, 0.045, 0.01, 0, 1.482, 0.092), blk);
-    const mir = []; for (const s of [-1, 1]) { const g = new THREE.SphereGeometry(1, 16, 12), p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0) p.setZ(i, p.getZ(i) * 0.12); g.computeVertexNormals(); g.scale(0.115, 0.074, 0.085); g.translate(s * 0.955, Y(1.045), 0.62); mir.push(g, tube([s * 0.80, Y(0.99), 0.62], [s * 0.90, Y(1.02), 0.62], 0.018)); } add(mergeGeo(mir), teal); add(mergeGeo([-1, 1].map(s => placed(new THREE.CircleGeometry(1, 16).scale(0.092, 0.052, 1), s * 0.955, Y(1.045), 0.606, 0, Math.PI, 0))), P({ color: 0xaab4bb, roughness: 0.05, metalness: 1 }));
+    part = ''; const mirG = P({ color: 0xaab4bb, roughness: 0.05, metalness: 1 }); const scoop = new THREE.BoxGeometry(0.34, 0.075, 0.34, 1, 1, 1); { const p = scoop.attributes.position; for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0 && p.getY(i) > 0) { p.setY(i, -0.02); p.setX(i, p.getX(i) * 0.8); } scoop.computeVertexNormals(); } add(placed(scoop, 0, Y(1.478), -0.08), teal); add(box(0.29, 0.045, 0.01, 0, 1.482, 0.092), blk);
+    for (const s of [-1, 1]) { const mir = []; part = s > 0 ? 'mirrorL' : 'mirrorR'; const g = new THREE.SphereGeometry(1, 16, 12), p = g.attributes.position; for (let i = 0; i < p.count; i++) if (p.getZ(i) < 0) p.setZ(i, p.getZ(i) * 0.12); g.computeVertexNormals(); g.scale(0.115, 0.074, 0.085); g.translate(s * 0.955, Y(1.045), 0.62); mir.push(g, tube([s * 0.80, Y(0.99), 0.62], [s * 0.90, Y(1.02), 0.62], 0.018)); add(mergeGeo(mir), teal); add(placed(new THREE.CircleGeometry(1, 16).scale(0.092, 0.052, 1), s * 0.955, Y(1.045), 0.606, 0, Math.PI, 0), mirG); } part = '';
     add(mergeGeo([-1, 1].flatMap(s => [box(0.30, 0.30, 0.012, s * 0.76, 0.27, -1.74, 0.08), box(0.26, 0.24, 0.012, s * 0.77, 0.24, 0.79, 0.05)])), org);
-    add(mergeGeo([box(1.36, 0.02, 0.20, 0, 0.205, 1.96), box(0.03, 0.055, 3.0 - 0.86, 0.865, 0.215, -0.02), box(0.03, 0.055, 3.0 - 0.86, -0.865, 0.215, -0.02), box(1.0, 0.09, 0.16, 0, 0.27, -1.93, 0.35), ...[-0.36, -0.12, 0.12, 0.36].map(x => box(0.012, 0.11, 0.24, x, 0.25, -1.93)), tube([0.62, Y(0.945), 0.90], [0.10, Y(1.045), 0.77], 0.009), tube([0.02, Y(0.955), 0.92], [-0.50, Y(1.05), 0.75], 0.009), tube([0, Y(1.45), -0.72], [0, Y(1.83), -0.92], 0.004, 5)]), blk);
-    add(mergeGeo([placed(new THREE.CylinderGeometry(0.047, 0.047, 0.18, 14, 1, true), 0.0, Y(0.315), -1.99, Math.PI / 2)]), P({ color: 0x8d8a86, roughness: 0.3, metalness: 1, side: THREE.DoubleSide })); add(mergeGeo([box(0.05, 0.02, 0.11, 0.33, 0.235, 2.08), box(0.05, 0.02, 0.1, -0.42, 0.30, -2.06)]), org);
+    part = 'bumperF'; add(box(1.36, 0.02, 0.20, 0, 0.205, 1.96), blk); add(box(0.05, 0.02, 0.11, 0.33, 0.235, 2.08), org); part = 'bumperR'; add(mergeGeo([box(1.0, 0.09, 0.16, 0, 0.27, -1.93, 0.35), ...[-0.36, -0.12, 0.12, 0.36].map(x => box(0.012, 0.11, 0.24, x, 0.25, -1.93))]), blk); add(box(0.05, 0.02, 0.1, -0.42, 0.30, -2.06), org); part = '';
+    add(mergeGeo([box(0.03, 0.055, 3.0 - 0.86, 0.865, 0.215, -0.02), box(0.03, 0.055, 3.0 - 0.86, -0.865, 0.215, -0.02), tube([0.62, Y(0.945), 0.90], [0.10, Y(1.045), 0.77], 0.009), tube([0.02, Y(0.955), 0.92], [-0.50, Y(1.05), 0.75], 0.009), tube([0, Y(1.45), -0.72], [0, Y(1.83), -0.92], 0.004, 5)]), blk);
+    add(mergeGeo([placed(new THREE.CylinderGeometry(0.047, 0.047, 0.18, 14, 1, true), 0.0, Y(0.315), -1.99, Math.PI / 2)]), P({ color: 0x8d8a86, roughness: 0.3, metalness: 1, side: THREE.DoubleSide }));
+    this.engineBay(add, P, box, Y);
 
-    const pods = [], chrome = [], glassL = []; for (const x of [-0.42, -0.145, 0.145, 0.42]) { const z = 1.93 - Math.abs(x) * 0.14, y = Math.abs(x) > 0.3 ? 0.755 : 0.78, ry = x * 0.22, lt = new THREE.LatheGeometry([[0.0, -0.062], [0.034, -0.060], [0.040, -0.050], [0.074, -0.040], [0.089, -0.012], [0.091, 0.012], [0.097, 0.016], [0.097, 0.034]].map(p => new THREE.Vector2(p[0], p[1])), 26); lt.rotateX(Math.PI / 2); pods.push(placed(lt, x, Y(y), z, 0, ry, 0)); chrome.push(placed(new THREE.TorusGeometry(0.093, 0.007, 8, 30), x, Y(y), z + 0.034, 0, ry, 0)); const ln = new THREE.SphereGeometry(0.2, 22, 6, 0, TAU, 0, 0.475); ln.rotateX(Math.PI / 2); ln.translate(0, 0, -0.178 + 0.030); glassL.push(placed(ln, x, Y(y), z, 0, ry, 0)); pods.push(tube([x, Y(y - 0.08), z - 0.02], [x, Y(y - 0.17), z - 0.05], 0.012, 6)); } pods.push(tube([-0.52, Y(0.69), 1.90], [0.52, Y(0.69), 1.90], 0.012, 6));
+    part = 'lamps'; const pods = [], chrome = [], glassL = []; for (const x of [-0.42, -0.145, 0.145, 0.42]) { const z = 1.93 - Math.abs(x) * 0.14, y = Math.abs(x) > 0.3 ? 0.755 : 0.78, ry = x * 0.22, lt = new THREE.LatheGeometry([[0.0, -0.062], [0.034, -0.060], [0.040, -0.050], [0.074, -0.040], [0.089, -0.012], [0.091, 0.012], [0.097, 0.016], [0.097, 0.034]].map(p => new THREE.Vector2(p[0], p[1])), 26); lt.rotateX(Math.PI / 2); pods.push(placed(lt, x, Y(y), z, 0, ry, 0)); chrome.push(placed(new THREE.TorusGeometry(0.093, 0.007, 8, 30), x, Y(y), z + 0.034, 0, ry, 0)); const ln = new THREE.SphereGeometry(0.2, 22, 6, 0, TAU, 0, 0.475); ln.rotateX(Math.PI / 2); ln.translate(0, 0, -0.178 + 0.030); glassL.push(placed(ln, x, Y(y), z, 0, ry, 0)); pods.push(tube([x, Y(y - 0.08), z - 0.02], [x, Y(y - 0.17), z - 0.05], 0.012, 6)); } pods.push(tube([-0.52, Y(0.69), 1.90], [0.52, Y(0.69), 1.90], 0.012, 6));
     add(mergeGeo(pods), P({ color: 0x0e1012, roughness: 0.45 })); add(mergeGeo(chrome), P({ color: 0xc6cbcf, roughness: 0.16, metalness: 1 })); { const lc = document.createElement('canvas'); lc.width = lc.height = 128; const q = lc.getContext('2d'), gr = q.createRadialGradient(64, 58, 4, 64, 64, 64); gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.16, '#dfe9ee'); gr.addColorStop(0.24, '#59656b'); gr.addColorStop(0.6, '#aebac0'); gr.addColorStop(1, '#39434a'); q.fillStyle = gr; q.fillRect(0, 0, 128, 128); q.strokeStyle = 'rgba(20,28,32,.28)'; q.lineWidth = 1.5; for (let i = 4; i < 128; i += 9) { q.beginPath(); q.moveTo(i, 0); q.lineTo(i, 128); q.stroke(); } const lt = new THREE.CanvasTexture(lc); lt.colorSpace = THREE.SRGBColorSpace; for (const g of glassL) { const p = g.attributes.position, u = g.attributes.uv; g.computeBoundingBox(); const c = g.boundingBox; for (let i = 0; i < p.count; i++) u.setXY(i, (p.getX(i) - c.min.x) / (c.max.x - c.min.x), (p.getY(i) - c.min.y) / (c.max.y - c.min.y)); } add(mergeGeo(glassL), P({ map: lt, roughness: 0.05, metalness: 0.35, emissive: 0xfff2dc, emissiveMap: lt, emissiveIntensity: 0.22 })); }
-    const CP = (o, x) => P(o, x || { key: 'cab', uniforms: {}, amb: 0.85 });
+    part = ''; const CP = (o, x) => P(o, x || { key: 'cab', uniforms: {}, amb: 0.85 });
     this.buildWheels(P); this.buildCockpit(CP, add, box, Y, CP({ color: 0x0c0e10, roughness: 0.62 }), CP({ color: 0x17191c, roughness: 0.38, metalness: 0.5 }));
-    const by = new Map(); for (const o of [...this.body.children]) if (o.isMesh && o.material !== paint && o.material !== paint2) { if (!by.has(o.material)) by.set(o.material, []); by.get(o.material).push(o.geometry); this.body.remove(o); }
-    for (const [m, l] of by) { const o = new THREE.Mesh(mergeGeo(l), m); o.userData.cast = m === teal || m === org; this.body.add(o); } for (const o of this.body.children) if (o.material === paint || o.material === paint2) o.userData.cast = true;
+    const by = new Map(), keep = o => o.material === paint || o.material === paint2 || o.userData.guts; for (const o of [...this.body.children]) if (o.isMesh && !keep(o)) { const k = o.material.uuid + (o.userData.part || ''); if (!by.has(k)) by.set(k, { m: o.material, part: o.userData.part, l: [] }); by.get(k).l.push(o.geometry); this.body.remove(o); }
+    for (const { m, part, l } of by.values()) { const o = new THREE.Mesh(mergeGeo(l), m); o.userData.cast = m === teal || m === org; if (part) o.userData.part = part; this.body.add(o); } for (const o of this.body.children) if (o.material === paint || o.material === paint2) o.userData.cast = true;
     this.body.traverse(o => { o.renderOrder = 5; }); this.root.traverse(o => { o.frustumCulled = false; });
+  }
+
+  // Under the bonnet and behind the bumpers. Hidden until a panel comes off.
+  engineBay(add, P, box, Y) {
+    const G = [], put = (l, o) => { const m = add(mergeGeo(l), P(o)); m.userData.guts = true; m.visible = false; G.push(m); };
+    put([box(0.62, 0.30, 0.44, 0.02, 0.56, 1.24), box(0.30, 0.20, 0.26, -0.46, 0.60, 1.02), box(0.86, 0.34, 0.05, 0, 0.44, 1.70), box(0.24, 0.17, 0.18, 0.52, 0.68, 1.04), tube([-0.40, Y(0.55), 1.66], [-0.34, Y(0.70), 1.36], 0.035), tube([0.40, Y(0.42), 1.66], [0.30, Y(0.58), 1.42], 0.035), box(1.5, 0.03, 0.9, 0, 0.32, 1.35)], { color: 0x15171a, roughness: 0.6, metalness: 0.3 });
+    put([box(0.50, 0.075, 0.17, 0.02, 0.745, 1.18), tube([0.30, Y(0.60), 0.98], [0.30, Y(0.60), 1.0], 0.05)], { color: 0xd9481a, roughness: 0.45 });
+    put([tube([-0.66, Y(0.80), 1.24], [0.66, Y(0.80), 1.24], 0.016), box(1.16, 0.10, 0.06, 0, 0.44, 1.86), box(1.12, 0.10, 0.06, 0, 0.46, -1.90), tube([0.50, Y(0.44), 1.84], [0.50, Y(0.44), 1.5], 0.035), tube([-0.50, Y(0.44), 1.84], [-0.50, Y(0.44), 1.5], 0.035), tube([-0.30, Y(0.72), 1.40], [0.34, Y(0.72), 1.42], 0.032, 10), tube([0.34, Y(0.72), 1.42], [0.44, Y(0.50), 1.60], 0.032, 10), placed(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 16), -0.24, Y(0.60), 1.50, Math.PI / 2)], { color: 0x9a9ea2, roughness: 0.38, metalness: 0.85 }); this.guts = G;
   }
 
   buildWheels(P) {
@@ -144,7 +188,7 @@ class CarModel {
     for (let i = 0; i < 8; i++) { const g = new THREE.BoxGeometry(0.030, 0.165, 0.042), p = g.attributes.position; for (let k = 0; k < p.count; k++) { const out = p.getY(k) > 0; p.setZ(k, p.getZ(k) * (out ? 0.72 : 1.15)); p.setX(k, p.getX(k) + (out ? 0.018 : -0.012)); } g.computeVertexNormals(); g.translate(0.058, 0.125, 0); g.rotateX(i / 8 * TAU); rim.push(g); }
     const hub = new THREE.CylinderGeometry(0.058, 0.066, 0.05, 20); hub.rotateZ(-Math.PI / 2); hub.translate(0.055, 0, 0); rim.push(hub); const d = new THREE.CylinderGeometry(0.158, 0.158, 0.026, 30); d.rotateZ(Math.PI / 2); d.translate(-0.005, 0, 0); disc.push(d); const cal = new THREE.BoxGeometry(0.075, 0.15, 0.085); cal.translate(0.0, 0.03, -0.135);
     const skin = P({ vertexColors: true }, { key: 'wh', uniforms: {}, mr: 'roughnessFactor=vColor.r<.1?.93:.34; metalnessFactor=0.;' }), tint = (g, hex) => { const c = new THREE.Color(hex), n = g.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n; i++) c.toArray(a, i * 3); return a; };
-    const parts = [[mergeGeo([tire, ...blocks]), 0x1c1915], [mergeGeo(rim), 0xb8b0a0], [mergeGeo(disc), 0x77706b]], wg = mergeGeo(parts.map(p => p[0])), wc = new Float32Array(wg.attributes.position.count * 3); let at = 0; for (const [g, h] of parts) { const a = tint(g, h); wc.set(a, at); at += a.length; } wg.setAttribute('color', new THREE.BufferAttribute(wc, 3)); cal.setAttribute('color', new THREE.BufferAttribute(tint(cal, 0xc23a16), 3)); this.wheels = [];
+    const parts = [[mergeGeo([tire, ...blocks]), 0x1c1915], [mergeGeo(rim), 0xb8b0a0], [mergeGeo(disc), 0x77706b]], wg = mergeGeo(parts.map(p => p[0])), wc = new Float32Array(wg.attributes.position.count * 3); let at = 0; for (const [g, h] of parts) { const a = tint(g, h); wc.set(a, at); at += a.length; } wg.setAttribute('color', new THREE.BufferAttribute(wc, 3)); cal.setAttribute('color', new THREE.BufferAttribute(tint(cal, 0xc23a16), 3)); this.wheels = []; this.hubs = [0, 1, 2, 3].map(() => [0, 0, 0]); this.wheelGeo = wg; this.wheelMat = skin;
     for (let i = 0; i < 4; i++) { const hubG = new THREE.Group(), spin = new THREE.Group(), side = i % 2 ? -1 : 1; { const o = new THREE.Mesh(wg, skin); o.userData.cast = true; if (side < 0) o.rotation.y = Math.PI; spin.add(o); } const c = new THREE.Mesh(cal, skin); if (side < 0) c.rotation.y = Math.PI; hubG.add(spin, c); this.root.add(hubG); this.wheels.push({ hubG, spin }); }
   }
 
@@ -165,7 +209,7 @@ class CarModel {
 
   sync(car, dt) {
     this.root.position.set(...car.p); this.root.quaternion.set(...car.q);
-    car.wheels.forEach((w, i) => { const o = this.wheels[i]; o.hubG.position.set(w.x + (i % 2 ? -0.02 : 0.02), -0.02 - w.len, w.z); o.hubG.rotation.y = w.steer; o.spin.rotation.x = w.spin; });
+    car.wheels.forEach((w, i) => { const o = this.wheels[i]; const s = i % 2 ? -1 : 1, b = Math.min(w.bent || 0, 1), h = this.hubs[i]; o.hubG.position.set(w.x + s * 0.02 + h[0], -0.02 - w.len + h[1], w.z + h[2]); o.hubG.rotation.set(0, w.steer + (w.front ? 0 : w.toe || 0), s * b * (0.13 + 0.035 * Math.sin(w.spin)), 'YZX'); o.spin.rotation.x = w.spin; o.hubG.visible = !w.lost; });
     this.uBrake.value = damp(this.uBrake.value, car.brk > 0.05 || car.controls.hand > 0.5 ? 1 : 0, 22, dt); this.driver.update(car, dt, this.cockpit.visible); this.wheelSpin.rotation.z = this.driver.wa;
     const rough = car.wheels.reduce((s, w) => s + w.sx * (w.load > 0 ? 1 : 0), 0); this.uDirt.value = Math.min(0.62, this.uDirt.value + dt * (0.0012 * Math.min(car.spd, 30) / 10 + 0.00035 * Math.min(rough, 30)));
   }

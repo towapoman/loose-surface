@@ -204,12 +204,12 @@ class World {
     const posts = [], tape = { P: [], U: [], I: [] }, boards = [];
     for (const g of st.segs) {
       if (g.type === 'S' || g.grade > 4) continue; const out = g.type === 'L' ? -1 : 1; let prev = -1;
-      for (let i = g.s0 - 6; i < g.s1 + 8; i += 4) { if (i < 5 || i > st.n - 5) continue; const p = at(i, out * 6.7); posts.push(p); this.obstacles.add({ x: p.x, z: p.z, y: p.y, h: 1, r: 0.05, soft: 1 }); const v = tape.P.length / 3; for (const y of [0.82, 0.93]) { tape.P.push(p.x, p.y + y, p.z); tape.U.push(i * 0.5, y > 0.9 ? 1 : 0); } if (prev >= 0) tape.I.push(prev, v, prev + 1, prev + 1, v, v + 1); prev = v; }
+      for (let i = g.s0 - 6; i < g.s1 + 8; i += 4) { if (i < 5 || i > st.n - 5) continue; const p = at(i, out * 6.7); posts.push(p); this.obstacles.add({ x: p.x, z: p.z, y: p.y, h: 1, r: 0.05, soft: 1, post: posts.length - 1 }); const v = tape.P.length / 3; for (const y of [0.82, 0.93]) { tape.P.push(p.x, p.y + y, p.z); tape.U.push(i * 0.5, y > 0.9 ? 1 : 0); } if (prev >= 0) tape.I.push(prev, v, prev + 1, prev + 1, v, v + 1); prev = v; }
       if (g.grade <= 2) for (let k = 0; k < 3; k++) boards.push([Math.round(lerp(g.s0, g.s1, 0.28 + k * 0.22)), out, g.type]);
     }
-    const pm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.028, 0.034, 1.25, 6), wood, posts.length), M = new THREE.Matrix4(); posts.forEach((p, i) => pm.setMatrixAt(i, M.makeTranslation(p.x, p.y + 0.45, p.z))); pm.frustumCulled = false; add(pm);
+    const pm = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.028, 0.034, 1.25, 6), wood, posts.length), M = new THREE.Matrix4(); posts.forEach((p, i) => pm.setMatrixAt(i, M.makeTranslation(p.x, p.y + 0.45, p.z))); pm.frustumCulled = false; add(pm); this.posts = { pm, posts, down: new Set() };
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.Float32BufferAttribute(tape.P, 3)); tg.setAttribute('uv', new THREE.Float32BufferAttribute(tape.U, 2)); tg.setIndex(tape.I); tg.computeVertexNormals();
-    const tt = cv(128, 16, (c, w, h) => { c.fillStyle = '#f2ead8'; c.fillRect(0, 0, w, h); c.fillStyle = '#d8431f'; for (let i = -1; i < 3; i++) { c.beginPath(); c.moveTo(i * 64, h); c.lineTo(i * 64 + 32, h); c.lineTo(i * 64 + 46, 0); c.lineTo(i * 64 + 14, 0); c.fill(); } }); tt.wrapS = THREE.RepeatWrapping; add(new THREE.Mesh(tg, std({ map: tt, roughness: 0.6, side: THREE.DoubleSide })));
+    const tt = cv(128, 16, (c, w, h) => { c.fillStyle = '#f2ead8'; c.fillRect(0, 0, w, h); c.fillStyle = '#d8431f'; for (let i = -1; i < 3; i++) { c.beginPath(); c.moveTo(i * 64, h); c.lineTo(i * 64 + 32, h); c.lineTo(i * 64 + 46, 0); c.lineTo(i * 64 + 14, 0); c.fill(); } }); tt.wrapS = THREE.RepeatWrapping; this.posts.tape = tg; this.posts.rest = Float32Array.from(tape.P); add(new THREE.Mesh(tg, std({ map: tt, roughness: 0.6, side: THREE.DoubleSide })));
     const arrow = d => cv(256, 160, (c, w, h) => { c.fillStyle = '#e9b22b'; c.fillRect(0, 0, w, h); c.fillStyle = '#17191b'; c.fillRect(6, 6, w - 12, h - 12); c.fillStyle = '#e9b22b'; for (let k = 0; k < 2; k++) { const x = 50 + k * 90, X = v => d === 'R' ? x + v : w - x - v; c.beginPath(); [[0, 28], [38, 28], [82, 80], [38, 132], [0, 132], [44, 80]].forEach(([a, b], n) => n ? c.lineTo(X(a), b) : c.moveTo(X(a), b)); c.fill(); } });
     const am = { L: std({ map: arrow('L'), roughness: 0.6, side: THREE.DoubleSide }), R: std({ map: arrow('R'), roughness: 0.6, side: THREE.DoubleSide }) };
     const legs = []; for (const [i, out, d] of boards) { const p = at(i, out * 7.6), o = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.94), am[d]); o.position.copy(p); o.position.y += 1.25; const b = clamp(i - 26, 0, st.n - 1); o.lookAt(st.x[b], o.position.y, st.z[b]); add(o); for (const e of [-0.55, 0.55]) { const v = new THREE.Vector3(e, 0, -0.03).applyQuaternion(o.quaternion), q = new THREE.CylinderGeometry(0.03, 0.03, 1.6, 6); q.translate(p.x + v.x, p.y + 0.5, p.z + v.z); legs.push(q); } } if (legs.length) { const lm = add(new THREE.Mesh(mergeGeo(legs), wood)); lm.frustumCulled = false; }
@@ -226,6 +226,13 @@ class World {
       logs.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y + (stump ? 0.18 : r * 0.7), z), new THREE.Quaternion().setFromEuler(stump ? new THREE.Euler(-Math.PI / 2 + (Rn() - 0.5) * 0.12, 0, 0) : new THREE.Euler((Rn() - 0.5) * 0.12, Rn() * TAU, 0)), new THREE.Vector3(r, r, stump ? 0.5 + Rn() * 0.35 : 3 + Rn() * 5))); }
     const lm = new THREE.InstancedMesh(lg, [bark, cut, cut], logs.length); logs.forEach((m, i) => lm.setMatrixAt(i, m)); lm.frustumCulled = false; add(lm);
   }
+
+  // A marker post knocked over by the car takes its piece of tape down with it.
+  fallPost(o, v) {
+    const T = this.posts, i = o.post; if (i == null) return; const p = T.posts[i], l = Math.hypot(v[0], v[2]) || 1, q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(v[2] / l, 0, -v[0] / l), 1.42), dx = v[0] / l * 0.5, dz = v[2] / l * 0.5; T.down.add(i); T.pm.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(p.x + dx, this.st.grid(p.x + dx, p.z + dz) + 0.07, p.z + dz), q, new THREE.Vector3(1, 1, 1))); T.pm.instanceMatrix.needsUpdate = true;
+    const a = T.tape.attributes.position; for (let k = 0; k < 2; k++) a.setXYZ(i * 2 + k, p.x + dx * 1.6, p.y + 0.06 + k * 0.05, p.z + dz * 1.6); a.needsUpdate = true;
+  }
+  raisePosts() { const T = this.posts; if (!T.down.size) return; const M = new THREE.Matrix4(); for (const i of T.down) { const p = T.posts[i]; T.pm.setMatrixAt(i, M.makeTranslation(p.x, p.y + 0.45, p.z)); } T.down.clear(); T.pm.instanceMatrix.needsUpdate = true; T.tape.attributes.position.array.set(T.rest); T.tape.attributes.position.needsUpdate = true; }
 
   // Per-frame visibility: pick terrain detail, draw near things first, swap close trees to real geometry.
   update(cam, frustum, t) {
