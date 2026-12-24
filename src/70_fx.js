@@ -8,10 +8,10 @@ class Particles {           // drawn into a half-size target, so thick dust stay
       vertexShader: `attribute vec4 iA,iB; varying vec2 vU; varying vec3 vW; varying float vA,vK,vZ,vS; void main(){ vec4 c=viewMatrix*vec4(iA.xyz,1.); float a=iB.y,ca=cos(a),sa=sin(a); vec2 q=mat2(ca,sa,-sa,ca)*position.xy; c.xy+=q*iA.w; vU=position.xy*.5+.5; vA=iB.x; vK=iB.z; vS=iA.w; vW=(inverse(viewMatrix)*c).xyz; vZ=-c.z; gl_Position=projectionMatrix*c; }`,
       fragmentShader: `uniform sampler2D uDepth,uPuff; uniform vec4 uScr; uniform vec2 uNF; varying vec2 vU; varying vec3 vW; varying float vA,vK,vZ,vS;
       void main(){ float d=texture(uDepth,gl_FragCoord.xy*uScr.xy).r; float z=uNF.x*uNF.y/(uNF.y-d*(uNF.y-uNF.x));
-        if(vK>.5&&vK<1.5){ if(z<vZ) discard; vec2 e=vU-.5; float r=length(e)*(1.+.22*sin(atan(e.y,e.x)*3.+vS*900.)); if(r>.40||vZ<1.2) discard; vec2 sh=shadeAt(vW); vec3 c=vec3(.125,.108,.09)*(uSky*.7*sh.g+uSunCol*sh.r*.55*(.45+vU.y*.7)); gl_FragColor=vec4(c,1.); return; }
+        if(vK>.5&&vK<1.5){ if(z<vZ) discard; vec2 e=vU-.5; float r=length(e)*(1.+.22*sin(atan(e.y,e.x)*3.+vS*900.)); if(r>.40||vZ<1.2) discard; vec3 sh=shadeAt(vW); vec3 c=vec3(.125,.108,.09)*(uSky*.7*sh.g+uSunCol*sh.r*.55*(.45+vU.y*.7)); gl_FragColor=vec4(c,1.); return; }
         if(vK>3.5){ if(z<vZ||length(vU-.5)>.4) discard; gl_FragColor=vec4(vec3(9.,3.6,.8)*vA,1.); return; }
         float soft=clamp((z-vZ)/(.25+vS*.55),0.,1.)*smoothstep(.5,2.2,vZ); vec4 t=texture(uPuff,vU); float a=t.a*vA*soft; if(a<.004) discard;
-        vec2 sh=shadeAt(vW); vec3 V=normalize(vW-cameraPosition); float g=max(dot(V,uSun),0.); vec3 n=vec3(t.rg*2.-1.,.6); float side=.72+.28*n.y;
+        vec3 sh=shadeAt(vW); vec3 V=normalize(vW-cameraPosition); float g=max(dot(V,uSun),0.); vec3 n=vec3(t.rg*2.-1.,.6); float side=.72+.28*n.y;
         vec3 c=(vK>2.5?vec3(.045,.045,.05):vK>1.5?vec3(.62,.65,.68):vec3(.46,.385,.30))*(uSky*mix(.55,.95,sh.g)+uSunCol*mix(sh.r,.5,.25)*(.34*side+1.25*pow(g,5.))); c=fogged(c,vW); gl_FragColor=vec4(c*a,a); }` });
     const o = new THREE.Mesh(g, m); o.frustumCulled = false; this.scene.add(o);
   }
@@ -44,7 +44,7 @@ class Tracks {              // marks the tyres leave in the gravel, kept in a ri
   constructor(scene) {
     const N = this.N = 420; this.i = 0; this.last = [null, null, null, null]; const g = this.g = new THREE.BufferGeometry(), I = []; this.P = new THREE.BufferAttribute(new Float32Array(N * 12), 3); this.C = new THREE.BufferAttribute(new Float32Array(N * 4), 1); this.P.setUsage(THREE.DynamicDrawUsage); this.C.setUsage(THREE.DynamicDrawUsage); for (let i = 0; i < N; i++) I.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3); g.setAttribute('position', this.P); g.setAttribute('aA', this.C); g.setIndex(I);
     const m = mat({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-      vertexShader: 'attribute float aA; varying float vA; varying vec3 vW; void main(){ vA=aA; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }', fragmentShader: 'varying float vA; varying vec3 vW; void main(){ vec2 s=shadeAt(vW); gl_FragColor=vec4(fogged(vec3(.085,.068,.052)*(uSky*.6*s.g+uSunCol*.45*treeShadow(vW,s.r)),vW),vA); }' });
+      vertexShader: 'attribute float aA; varying float vA; varying vec3 vW; void main(){ vA=aA; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }', fragmentShader: 'varying float vA; varying vec3 vW; void main(){ vec3 s=shadeAt(vW); gl_FragColor=vec4(fogged(vec3(.085,.068,.052)*(uSky*.6*s.g+uSunCol*.45*treeShadow(vW,s.r)),vW),vA); }' });
     const o = this.o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = 2e5; scene.add(o);
   }
   update(car) {

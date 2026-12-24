@@ -1,15 +1,15 @@
 // ---------- building the forest ----------
-const NEAR_R = 27, CH = 128;
+const CH = 128;
 class World {
   constructor(stage, tex, data) {
     this.st = stage; this.tex = tex; this.data = data; this.scene = new THREE.Scene(); this.obstacles = new Obstacles(); this.chunks = []; this.shadowScene = new THREE.Scene();
-    this.camU = { value: new THREE.Vector3() }; this.timeU = { value: 0 }; this.carU = { value: new THREE.Vector4() }; this.grassR = { value: 62 }; this.R = rng(77); this.treeFar = 420;
+    this.camU = { value: new THREE.Vector3() }; this.timeU = { value: 0 }; this.carU = { value: new THREE.Vector4() }; this.grassR = { value: 62 }; this.nearR = { value: 27 }; this.R = rng(77); this.treeFar = 420;
   }
 
   *build() {
     yield 'Growing the forest'; this.placeTrees(); this.saplings(); this.bakeShade();
     yield 'Cutting the road'; this.ground(); this.road();
-    yield 'Planting the verges'; this.impostors(); this.nearTrees(); this.grass(); this.rocks(); this.pebbles(); this.sky();
+    yield 'Planting the verges'; this.impostors(); this.nearTrees(); this.plants = new Plants(this); this.rocks(); this.pebbles(); this.sky();
     yield 'Setting up the stage'; this.props();
   }
 
@@ -46,6 +46,7 @@ class World {
     };
     for (const t of this.trees) { splat(A, t.x, t.z, t.r * 1.5 + 1, 0.6); for (let y = t.h * 0.15; y < t.h; y += 2.2) splat(S, t.x - hx / hl * k * y, t.z - hz / hl * k * y, Math.max(2.1, t.r * (1.1 - y / t.h) + 0.9), 0.85); }
     const px = new Uint8Array(w * h * 4); for (let i = 0; i < w * h; i++) { px[i * 4] = 255 * Math.exp(-S[i] * 0.95); px[i * 4 + 1] = 255 * Math.exp(-A[i] * 0.55); px[i * 4 + 3] = 255; }
+    { let a = new Float32Array(w * h), b = new Float32Array(w * h); for (let i = 0; i < w * h; i++) a[i] = px[i * 4]; for (let p = 0; p < 2; p++) { const r = 3; for (let j = 0; j < h; j++) { let s = 0; for (let i = -r; i < w; i++) { if (i + r < w) s += a[j * w + i + r]; if (i - r - 1 >= 0) s -= a[j * w + i - r - 1]; if (i >= 0) b[j * w + i] = s / (2 * r + 1); } } for (let i = 0; i < w; i++) { let s = 0; for (let j = -r; j < h; j++) { if (j + r < h) s += b[(j + r) * w + i]; if (j - r - 1 >= 0) s -= b[(j - r - 1) * w + i]; if (j >= 0) a[j * w + i] = s / (2 * r + 1); } } } for (let i = 0; i < w * h; i++) px[i * 4 + 2] = a[i]; }          // sunlight on the ground, spread out: this is what bounces back up
     const t = this.shadeT = new THREE.DataTexture(px, w, h); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; this.shadePx = px;
     SH.uShade.value = t; SH.uShadeXf.value.set(st.x0 - GRID / 2, st.z0 - GRID / 2, 1 / (w * GRID), 1 / (h * GRID));
   }
@@ -109,7 +110,7 @@ class World {
   quad() { const q = new THREE.BufferGeometry(); q.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3)); q.setIndex([0, 1, 2, 0, 2, 3]); return q; }
 
   impostors() {
-    const q = this.quad(), u = () => ({ uTree: { value: this.tex.trees }, uCam: this.camU, uNear: { value: NEAR_R }, uShadowPass: { value: 0 }, uTime2: this.timeU, uDim: { value: this.data.trees.map(m => new THREE.Vector2(m.R, m.H)) } });
+    const q = this.quad(), u = () => ({ uTree: { value: this.tex.trees }, uCam: this.camU, uNear: this.nearR, uShadowPass: { value: 0 }, uTime2: this.timeU, uDim: { value: this.data.trees.map(m => new THREE.Vector2(m.R, m.H)) } });
     this.impMat = mat({ vertexShader: IMP_VS, fragmentShader: IMP_FS, uniforms: u(), side: THREE.DoubleSide });
     const su = u(); su.uShadowPass.value = 1; su.uTime2 = { value: 0 }; this.impSh = new THREE.ShaderMaterial({ vertexShader: IMP_VS, fragmentShader: IMP_SH, uniforms: su, side: THREE.DoubleSide }); this.imps = [];
     for (const l of this.group(this.trees, 88)) {
@@ -140,27 +141,15 @@ class World {
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setAttribute('aBark', new THREE.Float32BufferAttribute(B, 1)); g.setIndex(I);
       const ig = this.inst(g, [], null, null, 160); ig.instanceCount = 0; ig.attributes.iA.setUsage(THREE.DynamicDrawUsage); ig.attributes.iB.setUsage(THREE.DynamicDrawUsage);
-      const o = new THREE.Mesh(ig, mat({ vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, uniforms: { uBr: { value: this.tex.branches }, uBark: { value: this.tex.bark }, uNear: { value: NEAR_R }, uH: { value: t.H }, uTime2: this.timeU } }));
+      const o = new THREE.Mesh(ig, mat({ vertexShader: NEAR_VS, fragmentShader: NEAR_FS, side: THREE.DoubleSide, uniforms: { uBr: { value: this.tex.branches }, uBark: { value: this.tex.bark }, uNear: this.nearR, uH: { value: t.H }, uTime2: this.timeU } }));
       o.frustumCulled = false; o.matrixAutoUpdate = false; o.renderOrder = 20; this.scene.add(o); this.near.push(ig);
     });
-  }
-
-  grass() {
-    const st = this.st, R = rng(31), L = [];
-    const put = (i, lat, k, ty, dry) => { const h = st.hd[i], x = st.x[i] + Math.cos(h) * lat, z = st.z[i] - Math.sin(h) * lat; if (st.roadDist(x, z) < 3.9) return; L.push({ x, z, y: st.height(x, z, { i, s: i * DS, lat, dist: Math.abs(lat) }), k, ty, yaw: R() * Math.PI, dry, seed: R() }); };
-    for (let i = 4; i < st.n - 2; i++) for (const sd of [-1, 1]) {
-      const lush = 0.6 + 0.8 * noise2(i * 0.03, sd * 7), dry = clamp(0.35 + noise2(i * 0.017, sd * 11) * 0.7, 0, 1);
-      for (let j = 0; j < 20; j++) { const f = R(), lat = 4.2 + f * f * 5.4; if (R() > lush + 0.35) continue; const tall = smooth(4.2, 6, lat); put(i, sd * lat, (0.55 + R() * 0.70) * (0.50 + 0.62 * tall), R() < 0.46 ? 2 : R() < 0.5 ? 0 : R() < 0.6 ? 1 : 3, clamp(dry + (R() - 0.5) * 0.5, 0, 1)); }
-      for (let j = 0; j < 9; j++) { const lat = 7.2 + R() * 14, f = R() < 0.30; if (R() < 0.8) put(i, sd * lat, f ? 1.25 + R() * 0.9 : 0.7 + R() * 0.7, f ? 4 + (R() * 4 | 0) : R() < 0.6 ? 2 : 0, f ? R() * 0.25 : dry * 0.7); }
-    }
-    const m = mat({ vertexShader: GRASS_VS, fragmentShader: GRASS_FS, side: THREE.DoubleSide, uniforms: { uPl: { value: this.tex.plants }, uCam: this.camU, uTime2: this.timeU, uGrassR: this.grassR, uCarP: this.carU } }), q = this.quad(); this.gr = [];
-    for (const l of this.group(L, 44)) { const g = this.inst(q, l, t => [t.x, t.y, t.z, t.k], t => [t.yaw, t.ty, t.dry, t.seed]); g.boundingSphere = this.sphere(l, 1, 1); const o = new THREE.Mesh(g, m); o.matrixAutoUpdate = false; this.scene.add(o); this.gr.push({ o, c: g.boundingSphere.center }); }
   }
 
   rocks() {
     const st = this.st, D = this.data, R = rng(9), m = mat({
       vertexShader: `attribute vec4 iA,iB; varying vec3 vW,vN,vL; void main(){ float c=cos(iB.x),s=sin(iB.x); mat3 R=mat3(c,0.,-s,0.,1.,0.,s,0.,c); vL=position*iA.w; vec3 w=R*(position*iA.w*vec3(1.,iB.y,1.))+iA.xyz; vW=w; vN=R*(normal/vec3(1.,iB.y,1.)); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
-      fragmentShader: `uniform sampler2DArray uGD,uGN; varying vec3 vW,vN,vL; void main(){ vec3 n=normalize(vN),a=abs(n); vec2 u=a.y>max(a.x,a.z)?vL.xz:a.x>a.z?vL.zy:vL.xy; u*=.55; vec3 c=texture(uGD,vec3(u,4.)).rgb*.95; vec2 t=texture(uGN,vec3(u,4.)).rg*2.-1.; float ms=smoothstep(.55,.9,n.y+t.x*.3); c=mix(c,texture(uGD,vec3(u,3.)).rgb*.7,ms*.75); n=normalize(n+vec3(t.x,0.,t.y)*.7); vec2 sh=shadeAt(vW); float sun=treeShadow(vW+n*.08,sh.r); c=c*(mix(uGnd,uSky,n.y*.5+.5)*mix(.5,1.,sh.g)+uSunCol*max(dot(n,uSun),0.)*sun); gl_FragColor=vec4(fogged(c,vW),1.); }`
+      fragmentShader: `uniform sampler2DArray uGD,uGN; varying vec3 vW,vN,vL; void main(){ vec3 n=normalize(vN),a=abs(n); vec2 u=a.y>max(a.x,a.z)?vL.xz:a.x>a.z?vL.zy:vL.xy; u*=.55; vec3 c=texture(uGD,vec3(u,4.),uBias).rgb*.95; vec2 t=texture(uGN,vec3(u,4.),uBias).rg*2.-1.; float ms=smoothstep(.55,.9,n.y+t.x*.3); c=mix(c,texture(uGD,vec3(u,3.)).rgb*.7,ms*.75); n=normalize(n+vec3(t.x,0.,t.y)*.7); vec3 sh=shadeAt(vW); float sun=treeShadow(vW+n*.08,sh.r); c=c*(ambient(n,sh)+uSunCol*max(dot(n,uSun),0.)*sun); gl_FragColor=vec4(fogged(c,vW),1.); }`
     });
     const sets = [[], [], []];
     for (let i = 60; i < st.n - 20; i++) if (R() < 0.16) {
@@ -175,7 +164,7 @@ class World {
       const q = R(), a = q < 0.62 ? 3.05 + (R() + R()) * 0.85 : q < 0.80 ? R() * 0.38 : 1.7 + R() * 1.5, lat = (R() < 0.5 ? -1 : 1) * a, h = st.hd[i], ds = R(), x = st.x[i] + Math.cos(h) * lat + Math.sin(h) * ds, z = st.z[i] - Math.sin(h) * lat + Math.cos(h) * ds, k = 0.011 + R() ** 3 * 0.050 * (a > 3 ? 1.2 : 0.75); L.push({ x, z, y: st.height(x, z, { i, s: i + ds, lat, dist: a }) + k * 0.25, k, yaw: R() * TAU, sq: 0.5 + R() * 0.35, h: 0.1, c: R() }); }
     const g0 = new THREE.IcosahedronGeometry(1, 0), p = g0.attributes.position, q = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { q.fromBufferAttribute(p, i); const f = 0.78 + 0.42 * hash2(Math.round(q.x * 50), Math.round(q.y * 50 + q.z * 777)); p.setXYZ(i, q.x * f * 1.15, q.y * f, q.z * f * 0.9); } g0.computeVertexNormals(); g0.deleteAttribute('uv');
     const m = mat({ uniforms: { uCam: this.camU }, vertexShader: `attribute vec4 iA,iB; uniform vec3 uCam; varying vec3 vW,vN; varying float vC; void main(){ float d=length(uCam-iA.xyz),k=iA.w*(1.-smoothstep(26.,40.,d)); if(k<.004){ gl_Position=vec4(2.,2.,2.,1.); return; } float c=cos(iB.x),s=sin(iB.x); mat3 R=mat3(c,0.,-s,0.,1.,0.,s,0.,c); vec3 w=R*(position*vec3(1.,iB.y,1.))*k+iA.xyz; vW=w; vN=R*(normal/vec3(1.,iB.y,1.)); vC=iB.z; gl_Position=projectionMatrix*viewMatrix*vec4(w,1.); }`,
-      fragmentShader: `uniform sampler2DArray uGD; varying vec3 vW,vN; varying float vC; void main(){ vec3 n=normalize(vN); vec3 c=mix(vec3(.17,.16,.15),vec3(.40,.35,.29),vC)*(.75+.5*texture(uGD,vec3(vW.xz*2.+vC*7.,1.)).g*2.); vec2 sh=shadeAt(vW); float sun=treeShadow(vW+vec3(0.,.03,0.),sh.r)*carShadow(vW); c=c*(mix(uGnd,uSky,n.y*.5+.5)*mix(.42,1.,sh.g)*.9+uSunCol*max(dot(n,uSun),0.)*sun); gl_FragColor=vec4(fogged(c,vW),1.); }` });
+      fragmentShader: `uniform sampler2DArray uGD; varying vec3 vW,vN; varying float vC; void main(){ vec3 n=normalize(vN); vec3 c=mix(vec3(.25,.235,.22),vec3(.46,.40,.33),vC)*(.75+.5*texture(uGD,vec3(vW.xz*2.+vC*7.,1.)).g*2.); vec3 sh=shadeAt(vW); float sun=treeShadow(vW+vec3(0.,.03,0.),sh.r)*carShadow(vW); c=c*(ambient(n,sh)*.9+uSunCol*max(dot(n,uSun),0.)*sun); gl_FragColor=vec4(fogged(c,vW),1.); }` });
     this.peb = []; for (const l of this.group(L, 24)) { const g = this.inst(g0, l, t => [t.x, t.y, t.z, t.k], t => [t.yaw, t.sq, t.c, 0]); g.boundingSphere = this.sphere(l, 0.1, 0.5); const o = new THREE.Mesh(g, m); o.matrixAutoUpdate = false; o.visible = false; o.renderOrder = 50; this.scene.add(o); this.peb.push({ o, c: g.boundingSphere.center, r: g.boundingSphere.radius }); }
   }
 
@@ -235,18 +224,19 @@ class World {
   raisePosts() { const T = this.posts; if (!T.down.size) return; const M = new THREE.Matrix4(); for (const i of T.down) { const p = T.posts[i]; T.pm.setMatrixAt(i, M.makeTranslation(p.x, p.y + 0.45, p.z)); } T.down.clear(); T.pm.instanceMatrix.needsUpdate = true; T.tape.attributes.position.array.set(T.rest); T.tape.attributes.position.needsUpdate = true; }
 
   // Per-frame visibility: pick terrain detail, draw near things first, swap close trees to real geometry.
-  update(cam, frustum, t) {
-    const p = cam.position; this.camU.value.copy(p); this.timeU.value = t;
+  update(cam, frustum, t, cut) {
+    const p = cam.position, odd = this.odd = !this.odd; this.camU.value.copy(p); this.timeU.value = t;
     for (const c of this.chunks) { const d = Math.max(0, Math.hypot(c.x - p.x, c.z - p.z) - 90), k = c.near ? (d < 25 ? 0 : d < 120 ? 1 : 2) : 0; for (let i = 0; i < c.lod.length; i++) { c.lod[i].visible = i === k && d < 620; c.lod[i].renderOrder = 200 + d; } }
     for (const r of this.roadMeshes) { const d = r.c.distanceTo(p); r.o.visible = d < 520; r.o.renderOrder = 60 + d; }
     for (const r of this.imps) { const d = Math.hypot(r.c.x - p.x, r.c.z - p.z); r.o.visible = d < this.treeFar; r.o.renderOrder = 40 + d; }
     for (const r of this.peb) r.o.visible = r.c.distanceTo(p) < 40 + r.r;
-    for (const r of this.gr) { const d = r.c.distanceTo(p); r.o.visible = d < this.grassR.value + 16; r.o.renderOrder = 45 + d; }
-    const n = [0, 0, 0, 0], bx = Math.floor(p.x / 32), bz = Math.floor(p.z / 32), sp = this.sp || (this.sp = new THREE.Sphere());
-    for (let i = bx - 1; i <= bx + 1; i++) for (let j = bz - 1; j <= bz + 1; j++) {
+    if (cut || odd || !this.plants.count) this.plants.update(p, frustum, this.grassR.value, this.pixel || 0.001);
+    if (!cut && odd && this.nearOn) return; this.nearOn = true;          // near trees one frame, undergrowth the next
+    const NR = this.nearR.value ** 2, n = [0, 0, 0, 0], bx = Math.floor(p.x / 32), bz = Math.floor(p.z / 32), sp = this.sp || (this.sp = new THREE.Sphere());
+    for (let i = bx - 2; i <= bx + 2; i++) for (let j = bz - 2; j <= bz + 2; j++) {
       const l = this.bins.get(i + ',' + j); if (!l) continue;
       for (const q of l) {
-        const dx = q.x - p.x, dz = q.z - p.z; if (dx * dx + dz * dz > NEAR_R * NEAR_R || n[q.k] >= 160) continue; sp.center.set(q.x, q.y + q.h / 2, q.z); sp.radius = q.h * 0.56; if (!frustum.intersectsSphere(sp)) continue;
+        const dx = q.x - p.x, dz = q.z - p.z; if (dx * dx + dz * dz > NR || n[q.k] >= 160) continue; sp.center.set(q.x, q.y + q.h / 2, q.z); sp.radius = q.h * 0.56 + 1.2; if (!frustum.intersectsSphere(sp)) continue;
         const g = this.near[q.k], a = g.attributes.iA.array, b = g.attributes.iB.array, o = n[q.k]++ * 4; a[o] = q.x; a[o + 1] = q.y; a[o + 2] = q.z; a[o + 3] = q.s; b[o] = q.yaw; b[o + 1] = q.k; b[o + 2] = q.tint; b[o + 3] = q.seed;
       }
     }

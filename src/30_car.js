@@ -13,14 +13,24 @@ const CAR = {
 // Nothing here steers or brakes for the player: with no key pressed the wheels point straight ahead.
 //   calm    how strongly spinning is damped               grip   tyre grip, on every surface
 //   yaw     how firmly the car follows the steering       flat   how much cornering lean is taken out, so extra grip does not tip the car over
+//   drift   how much of a slide is shaped by the drift model below, instead of by the tyres alone
+//   bite    extra braking, m/s2; a third of it when coasting   carve  how hard the path is pulled round towards the nose or the steering, m/s2
 const HANDLING = [
-  { name: 'Raw', calm: 0, grip: 1, yaw: 0, flat: 0 },
-  { name: 'Sim', calm: 1, grip: 1, yaw: 0, flat: 0 },
-  { name: 'Firm', calm: 1, grip: 1.2, yaw: 0.55, flat: 0.5 },
-  { name: 'Balanced', calm: 1, grip: 1.3, yaw: 0.8, flat: 0.68 },
-  { name: 'Easy', calm: 1, grip: 1.36, yaw: 0.9, flat: 0.74 },
-  { name: 'Arcade', calm: 1, grip: 1.42, yaw: 1, flat: 0.8 },
+  { name: 'Raw', calm: 0, grip: 1, yaw: 0, flat: 0, drift: 0, bite: 0, carve: 0 },
+  { name: 'Sim', calm: 1, grip: 1, yaw: 0, flat: 0, drift: 0, bite: 0, carve: 0 },
+  { name: 'Firm', calm: 1, grip: 1.2, yaw: 0.55, flat: 0.5, drift: 0.75, bite: 3, carve: 2 },
+  { name: 'Balanced', calm: 1, grip: 1.3, yaw: 0.8, flat: 0.68, drift: 0.9, bite: 4.5, carve: 3.5 },
+  { name: 'Easy', calm: 1, grip: 1.36, yaw: 0.9, flat: 0.74, drift: 0.95, bite: 5.2, carve: 4.2 },
+  { name: 'Arcade', calm: 1, grip: 1.42, yaw: 1, flat: 0.8, drift: 1, bite: 6, carve: 5 },
 ];
+// Drift model, used from Firm to Arcade. `loose` runs from 0 (gripping) to 1 (sliding) and always moves gradually.
+// While loose, the arrow keys set how far sideways the car goes: into the corner opens the angle, the other way closes it,
+// and holding the other way carries on into a slide on the other side. With no key pressed the slide slowly fades out.
+const DRIFT = {
+  angle: 0.66, hand: 0.42, lift: 0.78,  // widest angle held by steering alone, extra with the handbrake, share of it left off the throttle
+  follow: 2.5, rate: 1.2,               // how fast the angle chases the keys, and its top speed in rad/s
+  hold: 0.8, coast: 0.4,                // how much of the angle a slide keeps by itself, on and off the throttle
+};
 const TORQUE = [[1000, 170], [2000, 260], [3000, 395], [4000, 440], [5000, 430], [6000, 385], [7000, 325], [7600, 270]];
 function engineTorque(rpm) { for (let i = 1; i < TORQUE.length; i++) if (rpm < TORQUE[i][0]) { const a = TORQUE[i - 1], b = TORQUE[i]; return lerp(a[1], b[1], clamp((rpm - a[0]) / (b[0] - a[0]), 0, 1)); } return 230; }
 // Grip against normalised slip. Loose gravel peaks softly and keeps most of its grip when sliding,
@@ -41,7 +51,7 @@ class Car {
     this.p = [st.x[i], gy + 0.62, st.z[i]]; this.v = [0, 0, 0]; this.w = [0, 0, 0];
     const cy = Math.cos(h / 2), sy = Math.sin(h / 2), cp = Math.cos(-pitch / 2), sp = Math.sin(-pitch / 2);
     this.q = [cy * sp, sy * cp, -sy * sp, cy * cp];
-    this.gear = 2; this.rpm = CAR.idle; this.boost = 0; this.shiftT = 0; this.steer = 0; this.steerIn = 0; this.beta = 0; this.speed = 0; this.spd = 0; this.air = 0; this.thr = 0; this.brk = 0; this.slide = 0; this.load = 0;
+    this.gear = 2; this.rpm = CAR.idle; this.boost = 0; this.shiftT = 0; this.steer = 0; this.steerIn = 0; this.key = 0; this.beta = 0; this.speed = 0; this.spd = 0; this.air = 0; this.thr = 0; this.brk = 0; this.slide = 0; this.load = 0; this.hnd = 0; this.down = 0; this.loose = 0; this.bend = 0;
     this.dmg.forget(); for (const w of this.wheels) { w.w = 0; w.len = CAR.travel * 0.6; w.comp = 0; w.loc.i = i; } this.loc.i = i; this.updateMatrix(); st.locate(this.p[0], this.p[2], i, this.loc);
   }
   updateMatrix() {
@@ -69,7 +79,9 @@ class Car {
     if (this.gear === 0) { const t = thr; thr = brk; brk = t; }
     // Steering is the player's input and nothing else. Steering into a slide gives extra lock, so it can be caught.
     const back = Math.abs(c.steer) < 0.05 || c.steer * this.steerIn < 0, rate = c.analog ? 14 : back ? 6.5 : lerp(4.6, 2.9, clamp(spd / 45, 0, 1));
-    this.steerIn += clamp(c.steer - this.steerIn, -rate * dt, rate * dt);
+    if (H.drift && !c.analog) { this.key += clamp(c.steer - this.key, -rate * dt, rate * dt); this.steerIn = damp(this.steerIn, this.key, 14, dt); }      // keys: a ramp with soft ends
+    else { this.steerIn += clamp(c.steer - this.steerIn, -rate * dt, rate * dt); this.key = this.steerIn; }
+    this.hnd = H.drift ? this.hnd + clamp(c.hand - this.hnd, -3.5 * dt, 7 * dt) : c.hand;
     const fvl = vl + yaw * C.zf, beta = vf > 2 ? Math.atan2(fvl, vf) : 0; this.beta = vf > 2 ? Math.atan2(vl, vf) : 0;
     const lim = lerp(0.60, 0.235, smooth(3, 34, spd));
     const catching = this.steerIn * beta > 0 ? Math.min(Math.abs(beta), 0.5) * smooth(3, 10, vf) : 0, want = clamp(this.steerIn * (lim + catching), -0.68, 0.68); this.steer = damp(this.steer, want, 26, dt);
@@ -128,10 +140,10 @@ class Car {
       const vx = cvx * fx + cvy * fy + cvz * fz, vy = cvx * sx + cvy * sy + cvz * sz; k.vx = vx;
       const ref = Math.max(Math.abs(vx), 3.2);
       let bt = brk * (k.front ? C.brakeF : C.brakeR); if (brk > 0 && !hand && (k.w * C.r - vx) * Math.sign(vx) / ref < -0.2) bt *= 0.35;    // light anti-lock
-      if (hand && !k.front) bt += C.hand; if (this.hold || k.lost) bt = 5000; if (k.lost) T = 0; if (!auto && spd < 0.6) bt = 900;
+      if (!k.front) bt += C.hand * this.hnd; if (this.hold || k.lost) bt = 5000; if (k.lost) T = 0; if (!auto && spd < 0.6) bt = 900;
       let Fx = 0, Fy = 0, stiff = 0;
       if (N > 0) {
-        const loose = smooth(1.7, 3.4, Math.abs(k.loc.lat)), mu = C.mu * H.grip * (k.front ? 1 : C.rearGrip) * (hurt ? D.grip(k) : 1) * lerp(0.70, lerp(1, 0.90, loose), k.onRoad) * (1 - 0.055 * clamp(N / 3000 - 1, -0.8, 2.2));
+        const loose = smooth(1.7, 3.4, Math.abs(k.loc.lat)), mu = C.mu * H.grip * (k.front ? 1 : C.rearGrip - (H.drift ? 0.25 * this.hnd : 0)) * (hurt ? D.grip(k) : 1) * lerp(0.70, lerp(1, 0.90, loose), k.onRoad) * (1 - 0.055 * clamp(N / 3000 - 1, -0.8, 2.2));
         const qx = (k.w * C.r - vx) / ref / C.sr, qy = -vy / ref / (k.front ? C.saF : C.saR), q = Math.hypot(qx, qy) + 1e-6, g = mu * N * gripCurve(q) / q;
         Fx = g * qx; Fy = g * qy; stiff = g * C.r / (ref * C.sr);
         const roll = N * lerp(0.075, 0.017, k.onRoad) * clamp(vx, -1, 1);                 // rolling drag, heavier in the grass
@@ -150,10 +162,25 @@ class Car {
     const dragK = 0.52 * spd; this.F[0] -= dragK * v[0]; this.F[1] -= dragK * v[1]; this.F[2] -= dragK * v[2]; const df = (hurt && !D.wing ? 0.30 : 0.55) * vf * vf; this.F[0] -= m[3] * df; this.F[1] -= m[4] * df; this.F[2] -= m[5] * df;
     if (grounded) {
       const over = Math.max(0, Math.abs(this.beta) - 0.62), damping = H.calm * (520 + 5200 * over) * smooth(4, 12, spd); this.T[0] -= m[3] * yaw * damping; this.T[1] -= m[4] * yaw * damping; this.T[2] -= m[5] * yaw * damping;
-      if (H.yaw && vf > 3) {     // turn as fast as the steering asks, no faster; the handbrake loosens this
-        const v1 = Math.max(vf, 4), turn = this.steerIn * Math.min(v1 / 8.5, 10.4 * H.grip / v1), t = clamp((turn - yaw) * 6, -5, 5) * C.Iy * H.yaw * smooth(3, 9, vf) * (hand ? 0.35 : 1) * grounded / 4;
-        this.T[0] += m[3] * t; this.T[1] += m[4] * t; this.T[2] += m[5] * t;
+      const ground = grounded / 4, side = spd > 3 && vf > 0 ? Math.atan2(vl, vf) : 0, A = Math.abs(side), pace = smooth(3.5, 10, spd), hx = v[0] / (spd + 0.1), hz = v[2] / (spd + 0.1);
+      if (H.drift) {
+        { const f = C.mass * H.bite * Math.max(brk, hand ? 0 : 0.3 * (1 - thr)) * smooth(0.5, 5, spd) * ground; this.F[0] -= hx * f; this.F[2] -= hz * f; }
+        if (vf > 0) { const f = C.mass * H.carve * clamp(Math.sin(2 * clamp(side, -0.785, 0.785)) - 0.9 * this.steerIn * (1 - this.loose), -1, 1) * pace * ground; this.F[0] -= hz * f; this.F[2] += hx * f; }
+        this.down = grounded > 2 ? this.down + dt : 0; const settled = smooth(0.1, 0.5, this.down), own = smooth(lerp(0.15, 0.07, this.loose), lerp(0.33, 0.2, this.loose), A), kick = this.hnd * (0.55 + 0.45 * Math.max(Math.abs(this.steerIn), smooth(0.05, 0.25, A))), want = pace * Math.max(kick, own, 0.45 * brk * Math.abs(this.steerIn) * settled);     // a slide keeps itself going, and one already begun lets go sooner
+        this.loose += clamp(want - this.loose, -lerp(2.6, 1.1, smooth(0.04, 0.2, A)) * dt, (3 + 6 * smooth(0.05, 0.3, A)) * dt);
       }
+      const L = this.loose * H.drift * smooth(0, 0.35, vf / (spd + 0.1)); let turn = 0, push = 0;
+      if (H.yaw && vf > 3) {     // gripping: turn as fast as the steering asks, no faster
+        const v1 = Math.max(vf, 4); turn = this.steerIn * Math.min(v1 / 8.5, 10.4 * H.grip / v1); push = clamp((turn - yaw) * 6, -5, 5) * H.yaw * smooth(3, 9, vf) * ground;
+      }
+      if (L > 0) {               // sliding: the steering sets the angle, and the car swings to it at a limited rate on top of the bend it is already following
+        const s = this.steerIn, top = (DRIFT.angle * lerp(DRIFT.lift, 1, thr) + DRIFT.hand * this.hnd) * pace, keep = lerp(DRIFT.coast, DRIFT.hold, thr) * (1 - Math.abs(s));
+        const goal = side * keep - s * top, swing = DRIFT.rate * Math.tanh(DRIFT.follow * (goal - side) / DRIFT.rate);
+        this.bend = damp(this.bend, clamp((hz * this.F[0] - hx * this.F[2]) / C.mass / Math.max(spd, 6), -1.2, 1.2), 12, dt);
+        const tyres = (this.T[0] * m[3] + this.T[1] * m[4] + this.T[2] * m[5]) / C.Iy, a = clamp((this.bend - swing - yaw) * 7, -7, 7);
+        push = lerp(push, clamp(a - tyres, -12, 12) * ground, L);
+      } else this.bend = 0;
+      push *= C.Iy; this.T[0] += m[3] * push; this.T[1] += m[4] * push; this.T[2] += m[5] * push;
     } else for (let i = 0; i < 3; i++) this.T[i] -= w[i] * 900;
     for (let i = 0; i < 8; i++) {
       const lx = i & 1 ? 0.84 : -0.84, hi = i & 2, ly = hi ? 0.92 : -0.22, lz = i & 4 ? (hi ? 0.2 : 1.95) : (hi ? -1.45 : -1.9);
